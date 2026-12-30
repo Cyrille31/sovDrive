@@ -5,6 +5,7 @@ Outil Windows de sauvegarde incrémentale d'un dossier OneDrive vers un disque e
 ## Fichiers
 
 - `sovdrive_moteur.py` : analyse, copie, Corbeille, ligne de commande. Bibliothèque standard uniquement.
+- `sovdrive_telephone.py` : lecture d'un téléphone USB (MTP) par l'interface Windows WPD, avec `ctypes`. Ouverture en lecture seule ; ne pas y ajouter d'écriture.
 - `sovDrive.pyw` : fenêtre Tkinter. Le travail se fait dans un fil séparé, qui parle à la fenêtre par une file.
 - `sovDrive.svg` : logo d'origine ; `sovDrive.png` et `sovDrive.ico` en sont tirés.
 - `test_sovdrive.py` : tests, à lancer avec `python -m unittest` avant chaque commit.
@@ -22,7 +23,7 @@ Outil Windows de sauvegarde incrémentale d'un dossier OneDrive vers un disque e
 
 ## À valider sous Windows
 
-Les tests simulent OneDrive. Restent à vérifier en réel : détection des fichiers en ligne, libération par `SetFileAttributesW`, chemins longs, mise en veille, sauvegarde complète avec `sovDrive.exe`.
+Les tests simulent OneDrive. Restent à vérifier en réel : détection des fichiers en ligne, libération par `SetFileAttributesW`, chemins longs, mise en veille, sauvegarde complète avec `sovDrive.exe`, téléphone réel (Galaxy S23, dossier `Chat2Doc`).
 
 ## Pistes
 

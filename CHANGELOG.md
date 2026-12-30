@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.3.0 - 2026-12-30
+
+- Sauvegarde d'un dossier de téléphone branché en USB (bouton « Téléphone… »), en lecture seule, avec transfert des seules nouveautés.
+- La destination de chaque source est retenue et rappelée.
+
 ## 0.2.2 - 2026-12-30
 
 - La fenêtre n'affiche plus « Prêt. » pendant une opération : la préparation des dossiers est annoncée, et peut être arrêtée.

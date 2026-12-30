@@ -1,15 +1,20 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.2.2 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.3.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
+import ctypes
+import io
 import os
 import shutil
 import tempfile
 import unittest
 from collections import namedtuple
+from contextlib import contextmanager
+from datetime import datetime
 from unittest import mock
 
 import sovdrive_moteur as m
+import sovdrive_telephone as tel
 
 
 class NuageSimule(m.Nuage):
@@ -240,6 +245,210 @@ class TestSauvegarde(unittest.TestCase):
         Infos = namedtuple("Infos", "st_file_attributes")
         self.assertTrue(m.Nuage().en_ligne(Infos(0x20 | 0x400000)))
         self.assertFalse(m.Nuage().en_ligne(Infos(0x20)))
+
+
+class PiloteSimule:
+    """Téléphone de papier : fichiers = {chemin: (contenu, date)}."""
+
+    def __init__(self, fichiers):
+        self.fichiers, self.serie, self.lus = fichiers, 0, []
+        self.branche, self.illisible, self.debranche_apres = True, None, None
+        self.dossiers_lus = []
+
+    @contextmanager
+    def session(self):
+        yield
+
+    def appareils(self):
+        return [("usb1", "S23")] if self.branche else []
+
+    def ouvrir(self, ident):
+        self.serie += 1             # les identifiants changent à chaque connexion
+
+    def fermer(self):
+        pass
+
+    def _id(self, chemin):
+        return f"{self.serie}|{chemin}" if chemin else tel.RACINE
+
+    def _chemin(self, ident):
+        if not self.branche:
+            raise OSError("débranché")
+        if ident == tel.RACINE:
+            return ""
+        serie, chemin = ident.split("|")
+        if int(serie) != self.serie:
+            raise FileNotFoundError(ident)
+        return chemin
+
+    def enfants(self, ident):
+        chemin = self._chemin(ident)
+        self.dossiers_lus.append(chemin)
+        if chemin and chemin == self.illisible:
+            raise OSError("illisible")
+        debut = chemin + "/" if chemin else ""
+        noms = {f[len(debut):].split("/")[0] for f in self.fichiers if f.startswith(debut)}
+        return [self._id(debut + n) for n in sorted(noms)]
+
+    def objet(self, ident):
+        chemin = self._chemin(ident)
+        parent, _, nom = chemin.rpartition("/")
+        if chemin in self.fichiers:
+            contenu, date = self.fichiers[chemin]
+            taille = None if contenu is None else len(contenu)
+            return tel.Objet(ident, self._id(parent), nom, False, taille, date)
+        return tel.Objet(ident, self._id(parent), nom, True, None, 0)
+
+    def flux(self, ident):
+        chemin = self._chemin(ident)
+        self.lus.append(chemin.rpartition("/")[2])
+        if self.debranche_apres == len(self.lus):
+            self.branche = False
+            raise OSError("débranché")
+        return io.BytesIO(self.fichiers[chemin][0])
+
+
+class TestTelephone(unittest.TestCase):
+    RACINE = "Interne/Documents/Chat2Doc/"
+
+    def setUp(self):
+        self.dst = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dst, True)
+        self.f = {self.RACINE + k: v for k, v in {
+            "Famille/2025 - Famille.docx": (b"word 2025", 1e9),
+            "Famille/2026 - Famille.docx": (b"word 2026", 1e9),
+            "Famille/Photos/IMG-1.jpg": (b"photo", 1e9),
+            "Famille/.chat2doc/medias.tsv": (b"index", 1e9)}.items()}
+        self.pilote = PiloteSimule(self.f)
+        self.n = 0
+
+    def sauver(self):
+        source = tel.PREFIXE + "S23\\Interne\\Documents\\Chat2Doc"
+        s = m.Sauvegarde(source, self.dst, telephone=tel.Telephone(source, self.pilote))
+        self.pilote.lus.clear()
+        plan = s.analyser()
+        self.assertEqual(self.pilote.lus, [])       # l'analyse ne transfère rien
+        self.n += 1
+        plan.session = f"2026-01-01_00h00m{self.n:02d}"
+        return plan, s.executer(plan)
+
+    def lire(self, *rel):
+        with open(os.path.join(self.dst, *rel), "rb") as f:
+            return f.read()
+
+    def test_seules_les_nouveautes_sont_transferees(self):
+        _, bilan = self.sauver()
+        self.assertEqual((bilan.copies, bilan.erreurs), (4, []))
+        self.assertEqual(self.lire("Sauvegarde", "Famille", "Photos", "IMG-1.jpg"), b"photo")
+        self.assertEqual(os.stat(os.path.join(
+            self.dst, "Sauvegarde", "Famille", "2025 - Famille.docx")).st_mtime, 1e9)
+        plan, _ = self.sauver()
+        self.assertTrue(plan.vide)
+        self.f[self.RACINE + "Famille/2026 - Famille.docx"] = (b"word 2026 bis", 1.1e9)
+        self.f[self.RACINE + "Famille/Photos/IMG-2.jpg"] = (b"neuve", 1.1e9)
+        _, bilan = self.sauver()
+        self.assertEqual(sorted(self.pilote.lus), ["2026 - Famille.docx", "IMG-2.jpg"])
+        self.assertEqual(bilan.mis_en_corbeille, 1)
+        self.assertEqual(self.lire("Corbeille", "2026-01-01_00h00m03", "Famille",
+                                   "2026 - Famille.docx"), b"word 2026")
+
+    def test_grand_dossier_relu_une_seule_fois(self):
+        for i in range(50):
+            self.f[f"{self.RACINE}Famille/Photos/{i}.jpg"] = (b"x", 1e9)
+        self.sauver()
+        photos = [d for d in self.pilote.dossiers_lus if d.endswith("Photos")]
+        self.assertEqual(len(photos), 2)            # analyse, puis copie
+
+    def test_debranchement_puis_reprise(self):
+        self.pilote.debranche_apres = 3
+        with self.assertRaisesRegex(m.ErreurSauvegarde, "débranché"):
+            self.sauver()
+        self.pilote.branche, self.pilote.debranche_apres = True, None
+        _, bilan = self.sauver()
+        self.assertEqual(bilan.copies, 2)
+
+    def test_telephone_absent_ou_dossier_absent(self):
+        self.sauver()
+        self.pilote.branche = False
+        with self.assertRaisesRegex(m.ErreurSauvegarde, "introuvable"):
+            self.sauver()
+        self.pilote.branche = True
+        self.f.clear()                              # stockage invisible : téléphone verrouillé
+        with self.assertRaisesRegex(m.ErreurSauvegarde, "déverrouillé"):
+            self.sauver()
+        self.assertEqual(self.lire("Sauvegarde", "Famille", "Photos", "IMG-1.jpg"), b"photo")
+
+    def test_illisible_ne_vaut_pas_suppression(self):
+        self.sauver()
+        self.pilote.illisible = self.RACINE + "Famille/Photos"
+        plan, bilan = self.sauver()
+        self.assertEqual((plan.supprimes, len(bilan.erreurs)), ([], 1))
+        self.pilote.illisible = None
+        self.f[self.RACINE + "Famille/Photos/IMG-1.jpg"] = (None, 1e9)      # taille inconnue
+        plan, bilan = self.sauver()
+        self.assertEqual((plan.supprimes, len(bilan.erreurs)), ([], 1))
+
+    def test_nom_impossible_sous_windows(self):
+        self.f[self.RACINE + "Famille/a:b.txt"] = (b"x", 1e9)
+        self.f[self.RACINE + "Famille/c\\..\\d.txt"] = (b"x", 1e9)
+        _, bilan = self.sauver()
+        self.assertEqual((bilan.copies, len(bilan.erreurs)), (4, 2))
+
+    def test_dates(self):
+        self.assertTrue(tel.meme_date(1e9, 1e9 + 2 * 3600 + 1))     # autre fuseau
+        self.assertTrue(tel.meme_date(0, 1e9))                      # date inconnue
+        self.assertFalse(tel.meme_date(1e9, 1e9 + 600))
+        self.assertFalse(tel.meme_date(1e9, 1e9 + 48 * 3600))
+        jours = (datetime(2026, 12, 30, 13, 45, 7) - datetime(1899, 12, 30)).total_seconds() / 86400
+        self.assertEqual(tel.date_locale(jours), datetime(2026, 12, 30, 13, 45, 7).timestamp())
+
+    def test_choix_du_dossier(self):
+        self.assertEqual(tel.explorer([], self.pilote), ["S23"])
+        self.assertEqual(tel.explorer(["S23", "Interne", "Documents"], self.pilote), ["Chat2Doc"])
+
+
+@unittest.skipUnless(os.name == "nt", "dialogue réel avec Windows")
+class TestWPD(unittest.TestCase):
+    def test_appareils_et_ouverture(self):
+        p = tel.PiloteWPD()
+        with p.session():
+            self.assertIsInstance(p.appareils(), list)
+            with self.assertRaises(OSError):
+                p.ouvrir("\\\\?\\usb#inexistant")
+            self.assertIsNone(p.device)
+
+    def test_valeurs(self):
+        p = tel.PiloteWPD()
+        with p.session():
+            v = p.creer(tel.CLSID_VALUES, tel.IID_VALUES)
+            adresse = lambda x: (ctypes.c_void_p, ctypes.addressof(x))
+            tel._appel(v, tel.V_SETSTRING, adresse(tel.NOM), (ctypes.c_wchar_p, "été.jpg"))
+            tel._appel(v, 13, adresse(tel.TAILLE), (ctypes.c_uint64, 5 * 10 ** 9))
+            tel._appel(v, 27, adresse(tel.TYPE), adresse(tel.TYPE_DOSSIER))
+            pv = tel.PROPVARIANT(vt=tel.VT_DATE)
+            pv.date = 46000.5
+            tel._appel(v, 5, adresse(tel.DATE), adresse(pv))
+            self.assertEqual(p.valeur(v, tel.NOM), "été.jpg")
+            self.assertEqual(p.valeur(v, tel.TAILLE), 5 * 10 ** 9)
+            self.assertEqual(p.valeur(v, tel.TYPE), bytes(tel.TYPE_DOSSIER.octets))
+            self.assertEqual(p.valeur(v, tel.DATE), 46000.5)
+            self.assertIsNone(p.valeur(v, tel.PARENT))
+            tel._liberer(v)
+
+    def test_cles_et_flux(self):
+        p = tel.PiloteWPD()
+        with p.session():
+            k = p.creer(tel.CLSID_KEYS, tel.IID_KEYS)
+            tel._appel(k, tel.K_ADD, (ctypes.c_void_p, ctypes.addressof(tel.NOM)))
+            nb = ctypes.c_uint32()
+            tel._appel(k, 3, (ctypes.c_void_p, ctypes.addressof(nb)))
+            self.assertEqual(nb.value, 1)
+            tel._liberer(k)
+            creer = ctypes.WinDLL("shlwapi").SHCreateMemStream
+            creer.argtypes, creer.restype = [ctypes.c_char_p, ctypes.c_uint32], ctypes.c_void_p
+            contenu = bytes(range(256)) * 3000
+            with tel.Flux(ctypes.c_void_p(creer(contenu, len(contenu))), 0) as f:
+                self.assertEqual(b"".join(iter(lambda: f.read(10 ** 6), b"")), contenu)
 
 
 if __name__ == "__main__":

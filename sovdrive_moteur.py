@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - moteur de sauvegarde
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.2.2
+#  Version : 0.3.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -30,10 +30,13 @@ import stat
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-VERSION = "0.2.2"
+import sovdrive_telephone as tel
+
+VERSION = "0.3.0"
 PHRASE_BAL = (
     "En échange, une seule chose vous est demandée, sur l'honneur : faire une "
     "bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser "
@@ -251,10 +254,12 @@ class Bilan:
 
 class Sauvegarde:
     def __init__(self, source, destination, reserve=20 * Go, suivi=None,
-                 nuage=None, arret=None, attente_max=180):
+                 nuage=None, arret=None, attente_max=180, telephone=None):
         if not source or not destination:
             raise ErreurSauvegarde("Indiquez le dossier à sauvegarder et la destination.")
-        self.source = os.path.abspath(source)
+        # Téléphone branché en USB (sans lettre de lecteur), ou None pour un dossier
+        self.telephone = telephone or (tel.Telephone(source) if tel.est_telephone(source) else None)
+        self.source = source if self.telephone else os.path.abspath(source)
         self.destination = os.path.abspath(destination)
         self.reserve = reserve
         self.suivi = suivi or Suivi()
@@ -270,13 +275,23 @@ class Sauvegarde:
 
     # ------------------------------------------------------------- contrôles
 
-    def verifier(self):
-        if not os.path.isdir(lp(self.source)):
+    def _connexion(self):
+        """Contexte à ouvrir pour lire la source (sans effet pour un dossier)."""
+        return self.telephone.connecter() if self.telephone else nullcontext()
+
+    def verifier(self, source_utile=True):
+        if self.telephone:
+            if source_utile and not self.telephone.present():
+                raise ErreurSauvegarde(
+                    f"Dossier introuvable : {self.source}\nLe téléphone est-il déverrouillé, en "
+                    "mode « Transfert de fichiers » ?")
+        elif not os.path.isdir(lp(self.source)):
             raise ErreurSauvegarde(f"Dossier à sauvegarder introuvable : {self.source}")
         if not os.path.isdir(lp(self.destination)):
             raise ErreurSauvegarde(
                 f"Destination introuvable : {self.destination}\nLe disque est-il branché ?")
-        if est_dans(self.destination, self.source) or est_dans(self.source, self.destination):
+        if not self.telephone and (est_dans(self.destination, self.source)
+                                   or est_dans(self.source, self.destination)):
             raise ErreurSauvegarde(
                 "La source et la destination ne doivent pas être l'une dans l'autre.")
         if os.path.exists(lp(self.repere)):
@@ -349,10 +364,57 @@ class Sauvegarde:
                 self.suivi.message(f"Analyse : {len(inv.fichiers)} fichiers…")
         return inv
 
+    def inventorier_telephone(self):
+        inv = Inventaire()
+        pile = [""]
+        vus = 0
+
+        def etape():
+            nonlocal vus
+            self._stop()
+            vus += 1
+            if vus % 20 == 0:
+                self.suivi.message(f"Analyse du téléphone : {vus} éléments…")
+
+        while pile:
+            rel_dossier = pile.pop()
+            try:
+                objets = self.telephone.lister(rel_dossier, etape)
+            except OSError as e:
+                if not rel_dossier or not self.telephone.present():
+                    raise ErreurSauvegarde(f"Lecture du téléphone impossible : {e}")
+                inv.illisibles.append((rel_dossier, str(e)))
+                continue
+            for o in objets:
+                if not o.nom:
+                    # Nom inconnu : rien de ce dossier ne doit passer pour supprimé
+                    inv.illisibles.append((rel_dossier, "élément sans nom sur le téléphone"))
+                    continue
+                if est_ignore(o.nom):
+                    continue
+                rel = os.path.join(rel_dossier, o.nom)
+                if tel.NOM_IMPOSSIBLE.search(o.nom):
+                    inv.illisibles.append((rel, "nom de fichier impossible sous Windows"))
+                elif cle(rel) in inv.fichiers or cle(rel) in inv.dossiers:
+                    inv.illisibles.append((rel, "deux éléments portent ce nom"))
+                elif o.dossier:
+                    inv.dossiers[cle(rel)] = rel
+                    pile.append(rel)
+                elif o.taille is None:
+                    inv.illisibles.append((rel, "taille inconnue"))
+                else:
+                    inv.fichiers[cle(rel)] = Fichier(rel, o.taille, o.date, False)
+        return inv
+
     def analyser(self):
-        self.verifier()
-        self.suivi.message("Analyse de la source…")
-        src = self.inventorier(self.source, True)
+        try:
+            with self._connexion():
+                self.verifier()
+                self.suivi.message("Analyse de la source…")
+                src = (self.inventorier_telephone() if self.telephone
+                       else self.inventorier(self.source, True))
+        except OSError as e:
+            raise ErreurSauvegarde(str(e))
         self.suivi.message("Analyse de la sauvegarde existante…")
         dst = (self.inventorier(self.miroir, False)
                if os.path.isdir(lp(self.miroir)) else Inventaire())
@@ -369,7 +431,7 @@ class Sauvegarde:
 
         def protege(k):
             """Vrai si l'élément se trouve là où la source n'a pas pu être lue."""
-            return any(k == p or k.startswith(p + os.sep) for p in proteges)
+            return any(not p or k == p or k.startswith(p + os.sep) for p in proteges)
 
         nouveaux, modifies = [], []
         for k, f in src.fichiers.items():
@@ -377,7 +439,7 @@ class Sauvegarde:
             if ancien is None:
                 nouveaux.append(f)
             elif (ancien.taille != f.taille
-                  or abs(ancien.date - f.date) > TOLERANCE_DATE):
+                  or not self._meme_date(ancien.date, f.date)):
                 modifies.append(f)
         supprimes = [f for k, f in dst.fichiers.items()
                      if k not in src.fichiers and not protege(k)]
@@ -412,6 +474,17 @@ class Sauvegarde:
         os.makedirs(lp(os.path.dirname(cible)), exist_ok=True)
         os.replace(lp(os.path.join(self.miroir, rel)), lp(cible))
 
+    def _meme_date(self, a, b):
+        return tel.meme_date(a, b) if self.telephone else abs(a - b) <= TOLERANCE_DATE
+
+    def _infos_source(self, rel):
+        return (self.telephone.infos(rel) if self.telephone
+                else os.lstat(lp(os.path.join(self.source, rel))))
+
+    def _ouvrir_source(self, rel):
+        return (self.telephone.ouvrir(rel) if self.telephone
+                else open(lp(os.path.join(self.source, rel)), "rb"))
+
     def _attendre_place(self, besoin):
         """Attend que OneDrive ait rendu assez de place sur le disque du PC."""
         limite = time.monotonic() + self.attente_max
@@ -429,10 +502,9 @@ class Sauvegarde:
             time.sleep(min(2, self.attente_max or 0.01))
 
     def _copier(self, f, session, avance):
-        src = lp(os.path.join(self.source, f.rel))
         dst = os.path.join(self.miroir, f.rel)
         temp = lp(os.path.join(self.technique, "temp", "copie.tmp"))
-        avant = os.lstat(src)
+        avant = self._infos_source(f.rel)
         en_ligne = self.nuage.en_ligne(avant)
         if en_ligne:
             self._attendre_place(avant.st_size)
@@ -441,7 +513,7 @@ class Sauvegarde:
         try:
             lu = hashlib.blake2b()
             copies = 0
-            with open(src, "rb") as entree, open(temp, "wb") as sortie:
+            with self._ouvrir_source(f.rel) as entree, open(temp, "wb") as sortie:
                 while True:
                     self._stop()
                     bloc = entree.read(BLOC)
@@ -453,7 +525,7 @@ class Sauvegarde:
                     avance(copies)
                 sortie.flush()
                 os.fsync(sortie.fileno())
-            apres = os.lstat(src)
+            apres = self._infos_source(f.rel)
             if (copies != apres.st_size or apres.st_size != avant.st_size
                     or apres.st_mtime != avant.st_mtime):
                 raise OSError("fichier modifié pendant la copie, à reprendre au prochain lancement")
@@ -467,7 +539,8 @@ class Sauvegarde:
                     relu.update(bloc)
             if relu.digest() != lu.digest():
                 raise OSError("la copie relue diffère de l'original")
-            os.utime(temp, ns=(avant.st_atime_ns, avant.st_mtime_ns))
+            if avant.st_mtime or not self.telephone:    # date parfois inconnue
+                os.utime(temp, ns=(avant.st_atime_ns, avant.st_mtime_ns))
             os.makedirs(lp(os.path.dirname(dst)), exist_ok=True)
             # L'ancienne version n'est déplacée qu'une fois la nouvelle prête
             if os.path.lexists(lp(dst)):
@@ -484,6 +557,7 @@ class Sauvegarde:
                 except OSError:
                     pass
             if en_ligne:
+                src = lp(os.path.join(self.source, f.rel))
                 try:
                     self.nuage.liberer(src)
                     self._a_verifier.append(src)
@@ -508,6 +582,15 @@ class Sauvegarde:
 
     def executer(self, plan):
         self.suivi.message("Préparation de la sauvegarde…")
+        try:
+            with self._connexion():
+                return self._executer(plan)
+        except OSError as e:
+            if self.telephone:
+                raise ErreurSauvegarde(str(e))
+            raise
+
+    def _executer(self, plan):
         self.verifier()
         self._preparer_destination()
         bilan = Bilan(journal=os.path.join(
@@ -585,6 +668,10 @@ class Sauvegarde:
     def _echec(self, bilan, rel, e):
         if not os.path.exists(lp(self.repere)):
             raise ErreurSauvegarde("Le disque de sauvegarde ne répond plus. A-t-il été débranché ?")
+        if self.telephone and not self.telephone.present():
+            raise ErreurSauvegarde(
+                "Le téléphone ne répond plus. A-t-il été débranché ? Relancez la sauvegarde : "
+                "seuls les fichiers manquants seront repris.")
         bilan.erreurs.append((rel, str(e)))
         self._noter(f"ERREUR      {rel} : {e}")
 
@@ -592,7 +679,7 @@ class Sauvegarde:
 
     def contenu_corbeille(self, jours=0):
         """Sessions de la Corbeille vieilles d'au moins `jours` jours : [(nom, octets)]."""
-        self.verifier()
+        self.verifier(source_utile=False)
         limite = datetime.now() - timedelta(days=jours)
         sessions = []
         if not os.path.isdir(lp(self.corbeille)):
@@ -610,7 +697,7 @@ class Sauvegarde:
 
     def vider_corbeille(self, sessions):
         """Supprime définitivement les sessions indiquées (et rien d'autre)."""
-        self.verifier()
+        self.verifier(source_utile=False)
         for nom, _ in sessions:
             if not MOTIF_SESSION.match(nom):
                 raise ErreurSauvegarde(f"Nom de session inattendu : {nom}")
@@ -631,7 +718,7 @@ class SuiviConsole(Suivi):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=f"sovDrive {VERSION} - CGExcel")
-    p.add_argument("source")
+    p.add_argument("source", help="dossier, ou « Téléphone : NOM\\Stockage\\Dossier »")
     p.add_argument("destination")
     p.add_argument("--reserve", type=float, default=20,
                    help="Go à toujours laisser libres sur le PC (20 par défaut)")

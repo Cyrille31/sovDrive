@@ -2,9 +2,9 @@
 
 # sovDrive
 
-Sauvegarde incrémentale d'un dossier, OneDrive ou non, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
+Sauvegarde incrémentale d'un dossier, OneDrive ou non, ou d'un téléphone branché en USB, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
 
-Version 0.2.2 - CGExcel - Cyrille Gindre - © 2026
+Version 0.3.0 - CGExcel - Cyrille Gindre - © 2026
 
 ## Installation (Windows 10 ou 11)
 
@@ -19,7 +19,7 @@ L'exécutable n'est pas signé : Windows peut afficher un avertissement au premi
 ### Avec Python
 
 1. Installer Python 3.9 ou plus récent depuis [python.org](https://www.python.org/downloads/).
-2. Placer `sovDrive.pyw`, `sovdrive_moteur.py` et `sovDrive.ico` dans le même dossier.
+2. Placer `sovDrive.pyw`, `sovdrive_moteur.py`, `sovdrive_telephone.py` et `sovDrive.ico` dans le même dossier.
 3. Double-cliquer sur `sovDrive.pyw`.
 
 Aucune autre bibliothèque n'est nécessaire.
@@ -33,6 +33,14 @@ Aucune autre bibliothèque n'est nécessaire.
 On peut arrêter à tout moment : au lancement suivant, seuls les fichiers manquants sont repris.
 
 OneDrive doit être démarré et connecté. Si Windows affiche une notification signalant que Python ou sovDrive télécharge des fichiers, ne pas choisir « Bloquer l'application ».
+
+### Dossier d'un téléphone
+
+1. Brancher le téléphone en USB, le déverrouiller et choisir « Transfert de fichiers » sur son écran.
+2. Cliquer sur **Téléphone…**, descendre jusqu'au dossier voulu (par exemple `Documents\Chat2Doc`), puis **Choisir ce dossier**.
+3. Choisir une destination réservée à ce téléphone (par exemple `E:\sov Chat2Doc`), puis **Analyser** ou **Sauvegarder**.
+
+Seuls les fichiers nouveaux ou modifiés sont transférés. Rien n'est modifié ni effacé sur le téléphone. sovDrive retient la destination de chaque source : on repasse de l'une à l'autre avec la liste « Dossier à sauvegarder ».
 
 ## Contenu de la destination
 
@@ -64,6 +72,7 @@ OneDrive doit être démarré et connecté. Si Windows affiche une notification 
 - Un fichier modifié sans changement de taille ni de date n'est pas détecté.
 - Les droits d'accès et la date de création ne sont pas conservés.
 - Les verrous Office (`~$…`), `desktop.ini` et `Thumbs.db` sont ignorés ; les liens symboliques et jonctions ne sont pas suivis.
+- Téléphone : un écart de date d'un nombre rond d'heures est attribué au fuseau horaire et ignoré si la taille est identique.
 
 ## Ligne de commande
 

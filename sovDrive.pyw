@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - fenêtre principale (double-cliquer sur ce fichier)
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.2.2
+#  Version : 0.3.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -17,6 +17,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import sovdrive_moteur as moteur
+import sovdrive_telephone as telephone
 
 CONFIG = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
                       "sovDrive", "config.json")
@@ -49,19 +50,31 @@ class Fenetre(tk.Tk):
         config = self._lire_config()
         self.source = tk.StringVar(value=config.get("source", os.environ.get("OneDrive", "")))
         self.destination = tk.StringVar(value=config.get("destination", ""))
+        # Destination retenue pour chaque source (OneDrive, téléphone…)
+        self.paires = dict(config.get("paires", {}))
+        if self.source.get() and self.destination.get():
+            self.paires.setdefault(self.source.get(), self.destination.get())
         self.reserve = tk.StringVar(value=str(config.get("reserve", 20)))
 
         cadre = ttk.Frame(self, padding=14)
         cadre.pack(fill="both", expand=True)
         cadre.columnconfigure(1, weight=1)
-        self._ligne_dossier(cadre, 0, "Dossier à sauvegarder", self.source)
-        self._ligne_dossier(cadre, 1, "Dossier de destination", self.destination)
+        self.liste_sources = ttk.Combobox(cadre, textvariable=self.source,
+                                          values=list(self.paires))
+        self.liste_sources.bind("<<ComboboxSelected>>",
+                                lambda _: self.choisir_source(self.source.get()))
+        self._ligne_dossier(cadre, 0, "Dossier à sauvegarder", self.source,
+                            self.liste_sources, self.choisir_source)
+        self.b_telephone = ttk.Button(cadre, text="Téléphone…", command=self.telephones)
+        self.b_telephone.grid(row=0, column=3, padx=(8, 0))
+        self._ligne_dossier(cadre, 1, "Dossier de destination", self.destination,
+                            ttk.Entry(cadre, textvariable=self.destination), self.destination.set)
         ttk.Label(cadre, text="Go à garder libres sur le PC").grid(row=2, column=0, sticky="w")
         ttk.Spinbox(cadre, from_=1, to=500, width=6, textvariable=self.reserve).grid(
             row=2, column=1, sticky="w", padx=8, pady=5)
 
         barre = ttk.Frame(cadre)
-        barre.grid(row=3, column=0, columnspan=3, sticky="w", pady=10)
+        barre.grid(row=3, column=0, columnspan=4, sticky="w", pady=10)
         self.boutons = [
             ttk.Button(barre, text="Analyser", command=lambda: self.analyser(False)),
             ttk.Button(barre, text="Sauvegarder", command=lambda: self.analyser(True)),
@@ -69,19 +82,20 @@ class Fenetre(tk.Tk):
         ]
         for b in self.boutons:
             b.pack(side="left", padx=(0, 8))
+        self.boutons.append(self.b_telephone)
         self.b_arret = ttk.Button(barre, text="Arrêter", command=self.arreter, state="disabled")
         self.b_arret.pack(side="left", padx=(0, 8))
         ttk.Button(barre, text="À propos", command=self.a_propos).pack(side="left")
 
         self.barre = ttk.Progressbar(cadre, maximum=1000)
-        self.barre.grid(row=4, column=0, columnspan=3, sticky="ew")
+        self.barre.grid(row=4, column=0, columnspan=4, sticky="ew")
         self.etat = ttk.Label(cadre, text="Prêt.")
-        self.etat.grid(row=5, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        self.etat.grid(row=5, column=0, columnspan=4, sticky="w", pady=(6, 0))
         self.detail = ttk.Label(cadre, text="")
-        self.detail.grid(row=6, column=0, columnspan=3, sticky="w", pady=(0, 6))
+        self.detail.grid(row=6, column=0, columnspan=4, sticky="w", pady=(0, 6))
         self.texte = tk.Text(cadre, height=12, wrap="word", state="disabled",
                              font=("Segoe UI", 10))
-        self.texte.grid(row=7, column=0, columnspan=3, sticky="nsew")
+        self.texte.grid(row=7, column=0, columnspan=4, sticky="nsew")
         cadre.rowconfigure(7, weight=1)
 
         self.protocol("WM_DELETE_WINDOW", self.fermer)
@@ -99,16 +113,27 @@ class Fenetre(tk.Tk):
         except (OSError, AttributeError, tk.TclError):
             pass
 
-    def _ligne_dossier(self, cadre, ligne, titre, variable):
+    def _ligne_dossier(self, cadre, ligne, titre, variable, champ, retenir):
         ttk.Label(cadre, text=titre).grid(row=ligne, column=0, sticky="w")
-        ttk.Entry(cadre, textvariable=variable).grid(
-            row=ligne, column=1, sticky="ew", padx=8, pady=5)
+        champ.grid(row=ligne, column=1, sticky="ew", padx=8, pady=5)
 
         def choisir():
-            d = filedialog.askdirectory(initialdir=variable.get() or None, title=titre)
+            depart = variable.get()
+            if telephone.est_telephone(depart):
+                depart = ""
+            d = filedialog.askdirectory(initialdir=depart or None, title=titre)
             if d:
-                variable.set(os.path.normpath(d))
+                retenir(os.path.normpath(d))
         ttk.Button(cadre, text="Parcourir…", command=choisir).grid(row=ligne, column=2)
+
+    def choisir_source(self, source):
+        """Chaque source a sa destination : on la rappelle, ou on la laisse à choisir."""
+        self.source.set(source)
+        self.destination.set(self.paires.get(source, ""))
+
+    def telephones(self):
+        self._lancer(lambda: telephone.explorer([]),
+                     lambda noms: DialogueTelephone(self, noms))
 
     # ---------------------------------------------------------------- réglages
 
@@ -120,10 +145,14 @@ class Fenetre(tk.Tk):
             return {}
 
     def _ecrire_config(self):
+        if self.destination.get().strip():
+            self.paires[self.source.get()] = self.destination.get()
+            self.liste_sources["values"] = list(self.paires)
         try:
             os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
             with open(CONFIG, "w", encoding="utf-8") as f:
                 json.dump({"source": self.source.get(), "destination": self.destination.get(),
+                           "paires": self.paires,
                            "reserve": float(self.reserve.get().replace(",", "."))}, f,
                           ensure_ascii=False, indent=2)
         except (OSError, ValueError):
@@ -141,8 +170,10 @@ class Fenetre(tk.Tk):
 
     # ------------------------------------------------------------------ tâches
 
-    def _lancer(self, travail, suite):
-        """Exécute travail() dans un fil séparé puis suite(résultat) dans la fenêtre."""
+    def _lancer(self, travail, suite, echec=lambda: None):
+        """Exécute travail() dans un fil séparé puis suite(résultat) dans la fenêtre,
+        ou echec() si le travail n'a pas abouti."""
+        self.echec = echec
         self.occupe = True
         self.arret.clear()
         self.suivi.etat = (0, 0, "")
@@ -176,6 +207,8 @@ class Fenetre(tk.Tk):
                 if self.fermer_ensuite:
                     self.destroy()
                     return
+                if quoi == "erreur":
+                    self.echec()
                 if quoi == "fin":
                     reste[0](reste[1])
                 elif reste[0]:
@@ -260,6 +293,70 @@ class Fenetre(tk.Tk):
         elif messagebox.askyesno("sovDrive", "Une opération est en cours. L'arrêter et quitter ?"):
             self.fermer_ensuite = True
             self.arreter()
+
+
+class DialogueTelephone(tk.Toplevel):
+    """Choix d'un dossier du téléphone, en descendant de dossier en dossier."""
+
+    def __init__(self, parent, noms):
+        super().__init__(parent)
+        self.parent, self.chemin = parent, []
+        self.title("Dossier du téléphone")
+        self.transient(parent)
+        cadre = ttk.Frame(self, padding=14)
+        cadre.pack(fill="both", expand=True)
+        self.titre = ttk.Label(cadre)
+        self.titre.pack(anchor="w")
+        self.liste = tk.Listbox(cadre, width=60, height=14)
+        self.liste.bind("<Double-Button-1>", lambda _: self.entrer())
+        self.liste.bind("<Return>", lambda _: self.entrer())
+        self.liste.pack(fill="both", expand=True, pady=8)
+        self.b_ouvrir = ttk.Button(cadre, text="Ouvrir", command=self.entrer)
+        self.b_remonter = ttk.Button(cadre, text="Remonter", command=self.remonter)
+        self.b_choisir = ttk.Button(cadre, text="Choisir ce dossier", command=self.choisir)
+        for b in (self.b_ouvrir, self.b_remonter, self.b_choisir):
+            b.pack(side="left", padx=(0, 8))
+        ttk.Button(cadre, text="Annuler", command=self.destroy).pack(side="left")
+        self.afficher([], noms)
+        self.grab_set()
+
+    def afficher(self, chemin, noms):
+        if not self.winfo_exists():
+            return
+        self.chemin = chemin
+        if chemin:
+            self.titre["text"] = "\\".join(chemin)
+        elif noms:
+            self.titre["text"] = "Choisissez le téléphone."
+        else:
+            self.titre["text"] = ("Aucun téléphone trouvé. Branchez-le, déverrouillez-le et "
+                                  "choisissez\n« Transfert de fichiers » sur son écran, puis réessayez.")
+        self.liste.delete(0, "end")
+        self.liste.insert("end", *noms)
+        self.b_ouvrir["state"] = "normal" if noms else "disabled"
+        self.b_remonter["state"] = "normal" if chemin else "disabled"
+        # Pas le téléphone ni un stockage entier : au moins un dossier
+        self.b_choisir["state"] = "normal" if len(chemin) > 2 else "disabled"
+
+    def _aller(self, chemin):
+        if not self.parent.occupe:
+            self.titre["text"] = "Lecture du téléphone…"
+            self.parent._lancer(lambda: telephone.explorer(chemin),
+                                lambda noms: self.afficher(chemin, noms),
+                                lambda: self.winfo_exists() and self.destroy())
+
+    def entrer(self):
+        choix = self.liste.curselection()
+        if choix:
+            self._aller(self.chemin + [self.liste.get(choix[0])])
+
+    def remonter(self):
+        self._aller(self.chemin[:-1])
+
+    def choisir(self):
+        if not self.parent.occupe:
+            self.parent.choisir_source(telephone.PREFIXE + "\\".join(self.chemin))
+            self.destroy()
 
 
 class DialogueCorbeille(tk.Toplevel):
