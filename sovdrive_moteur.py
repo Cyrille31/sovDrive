@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - moteur de sauvegarde
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.5.0
+#  Version : 0.6.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -12,7 +12,7 @@
 
 Arborescence créée dans le dossier de destination :
     <nom de la source>/         copie conforme de la source
-    Corbeille/<date_heure> - <nom>/     fichiers remplacés ou supprimés, par session
+    _sovDrive/Corbeille/<date_heure> - <nom>/   fichiers remplacés ou supprimés
     _sovDrive/                  repères, journaux, fichiers temporaires
 Plusieurs sources peuvent partager une destination : chacune a sa copie et son repère.
 
@@ -37,7 +37,7 @@ from datetime import datetime, timedelta
 
 import sovdrive_telephone as tel
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 PHRASE_BAL = (
     "En échange, une seule chose vous est demandée, sur l'honneur : faire une "
     "bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser "
@@ -277,8 +277,9 @@ class Sauvegarde:
                 or nom.lower() in (DOSSIER_CORBEILLE.lower(), DOSSIER_TECHNIQUE.lower())):
             nom = DOSSIER_MIROIR
         self.miroir_voulu = self.miroir = os.path.join(self.destination, nom)
-        self.corbeille = os.path.join(self.destination, DOSSIER_CORBEILLE)
         self.technique = os.path.join(self.destination, DOSSIER_TECHNIQUE)
+        self.corbeille = os.path.join(self.technique, DOSSIER_CORBEILLE)
+        self.ancienne_corbeille = os.path.join(self.destination, DOSSIER_CORBEILLE)  # avant 0.6.0
         self.sources = os.path.join(self.technique, "sources")
         self.ancien_repere = os.path.join(self.technique, "destination.json")    # avant la 0.5.0
         self.repere = self.note = None      # fixés par verifier()
@@ -307,6 +308,7 @@ class Sauvegarde:
             raise ErreurSauvegarde(
                 "La source et la destination ne doivent pas être l'une dans l'autre.")
         reperes = self._lire_reperes()
+        self.deja_utilisee = bool(reperes)
         for fichier, repere in reperes:
             if os.path.normcase(repere["source"]) == os.path.normcase(self.source):
                 self.repere, self.note = fichier, repere.get("miroir")
@@ -356,11 +358,9 @@ class Sauvegarde:
             n += 1
             nom = f"{base} ({n})"
         miroir = os.path.join(self.destination, nom)
-        inconnus = [d for d in (miroir, None if reperes else self.corbeille)
-                    if d and os.path.lexists(lp(d))]
-        if inconnus:
+        if os.path.lexists(lp(miroir)):
             raise ErreurSauvegarde(
-                f"La destination contient déjà « {os.path.basename(inconnus[0])} », que sovDrive "
+                f"La destination contient déjà « {nom} », que sovDrive "
                 "n'a pas créé. Choisissez un autre dossier de destination.")
         return miroir
 
@@ -386,7 +386,26 @@ class Sauvegarde:
         self.miroir = self.miroir_voulu
         return True
 
+    def _deplacer_ancienne_corbeille(self):
+        """Avant la version 0.6.0, la Corbeille était à côté des copies. Seules les
+        sessions de sovDrive sont déplacées ; ce qui résiste attendra la fois suivante."""
+        if not self.deja_utilisee or not os.path.isdir(lp(self.ancienne_corbeille)):
+            return
+        os.makedirs(lp(self.corbeille), exist_ok=True)
+        for nom in os.listdir(lp(self.ancienne_corbeille)):
+            cible = os.path.join(self.corbeille, nom)
+            if MOTIF_SESSION.match(nom) and not os.path.lexists(lp(cible)):
+                try:
+                    os.rename(lp(os.path.join(self.ancienne_corbeille, nom)), lp(cible))
+                except OSError:
+                    pass
+        try:
+            os.rmdir(lp(self.ancienne_corbeille))
+        except OSError:
+            pass                        # pas vide : on la laisse
+
     def _preparer_destination(self):
+        self._deplacer_ancienne_corbeille()
         if not self.repere:
             self._noter_repere()
         elif self.repere == self.ancien_repere and (self.note or self._renommer_ancien_miroir()):
@@ -761,6 +780,7 @@ class Sauvegarde:
     def contenu_corbeille(self, jours=0):
         """Sessions de la Corbeille vieilles d'au moins `jours` jours : [(nom, octets)]."""
         self.verifier(source_utile=False)
+        self._deplacer_ancienne_corbeille()
         limite = datetime.now() - timedelta(days=jours)
         sessions = []
         if not os.path.isdir(lp(self.corbeille)):

@@ -16,7 +16,7 @@ Outil Windows de sauvegarde incrémentale d'un dossier OneDrive vers un disque e
 
 - Ne jamais écrire ni supprimer dans la source. Seule exception : `Nuage.liberer`, réservée aux fichiers qui étaient en ligne uniquement avant la copie.
 - L'analyse ne doit ouvrir aucun fichier de la source : cela déclencherait son téléchargement.
-- Rien ne disparaît de la copie (dossier au nom de la source, `Sauvegarde` avant la 0.3.1) sans passer par `Corbeille`. L'ancienne version n'est déplacée qu'une fois la nouvelle copiée et vérifiée.
+- Rien ne disparaît de la copie (dossier au nom de la source, `Sauvegarde` avant la 0.3.1) sans passer par `_sovDrive/Corbeille` (`Corbeille` avant la 0.6.0). L'ancienne version n'est déplacée qu'une fois la nouvelle copiée et vérifiée.
 - Plusieurs sources partagent une destination : une sauvegarde ne touche qu'à sa copie, désignée par son repère `_sovDrive/sources/<nom>.json` (`destination.json` avant la 0.5.0).
 - Un élément illisible de la source n'est pas un élément supprimé.
 - Seule l'action explicite « Vider la Corbeille » efface définitivement, après confirmation.

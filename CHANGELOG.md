@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.6.0 - 2026-12-30
+
+- La Corbeille est rangée dans `_sovDrive`. Les Corbeilles existantes y sont déplacées automatiquement.
+- La fenêtre « Vider la Corbeille… » permet d'ouvrir la Corbeille dans l'Explorateur.
+- La barre de progression va jusqu'au bout en fin de sauvegarde.
+
 ## 0.5.0 - 2026-12-30
 
 - Plusieurs sources peuvent partager la même destination, chacune dans le dossier à son nom.

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.5.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.6.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
 import ctypes
@@ -92,8 +92,8 @@ class TestSauvegarde(unittest.TestCase):
         _, bilan = self.sauver()
         self.assertEqual(bilan.mis_en_corbeille, 2)
         self.assertEqual(self.lire("Documents", "a.txt"), "version 2")
-        self.assertEqual(self.lire("Corbeille", "2026-01-01_00h00m02", "a.txt"), "v1")
-        self.assertEqual(self.lire("Corbeille", "2026-01-01_00h00m02", "d", "b.txt"), "b")
+        self.assertEqual(self.lire("_sovDrive", "Corbeille", "2026-01-01_00h00m02", "a.txt"), "v1")
+        self.assertEqual(self.lire("_sovDrive", "Corbeille", "2026-01-01_00h00m02", "d", "b.txt"), "b")
         self.assertFalse(os.path.exists(os.path.join(self.dst, "Documents", "d")))
 
     def test_meme_taille_date_differente(self):
@@ -233,7 +233,7 @@ class TestSauvegarde(unittest.TestCase):
             self.assertTrue(plan.session.endswith(" - " + copie))
             bilan = s.executer(plan)
             self.assertEqual(self.lire(copie, "b.txt"), "version 2")
-            self.assertEqual(self.lire("Corbeille", plan.session, "b.txt"), "v1")
+            self.assertEqual(self.lire("_sovDrive", "Corbeille", plan.session, "b.txt"), "v1")
             self.assertIn(self.src, self.lire("_sovDrive", "journaux", plan.session + ".txt"))
         self.assertEqual(self.lire("Documents", "a.txt"), "a")
         self.src = premiere
@@ -245,7 +245,7 @@ class TestSauvegarde(unittest.TestCase):
                          [" - Documents (2)", " - Photos"])
         self.assertEqual(s.contenu_corbeille(jours=1), [])
         s.vider_corbeille(sessions)
-        self.assertEqual(os.listdir(os.path.join(self.dst, "Corbeille")), [])
+        self.assertEqual(os.listdir(os.path.join(self.dst, "_sovDrive", "Corbeille")), [])
         # Un dossier étranger portant le nom voulu est refusé
         self.src = os.path.join(self.base, "Musique")
         self.ecrire("c.txt", "c")
@@ -282,13 +282,13 @@ class TestSauvegarde(unittest.TestCase):
         self.sauver()
         self.ecrire("a.txt", "version 2")
         self.sauver()
-        intrus = os.path.join(self.dst, "Corbeille", "à garder")
+        intrus = os.path.join(self.dst, "_sovDrive", "Corbeille", "à garder")
         os.makedirs(intrus)
         s = m.Sauvegarde(self.src, self.dst)
         sessions = s.contenu_corbeille()
         self.assertEqual(sessions, [("2026-01-01_00h00m02", 2)])
         s.vider_corbeille(sessions)
-        self.assertEqual(os.listdir(os.path.join(self.dst, "Corbeille")), ["à garder"])
+        self.assertEqual(os.listdir(os.path.join(self.dst, "_sovDrive", "Corbeille")), ["à garder"])
         self.assertEqual(self.lire("Documents", "a.txt"), "version 2")
         with self.assertRaises(m.ErreurSauvegarde):
             s.vider_corbeille([("..", 0)])
@@ -325,6 +325,25 @@ class TestSauvegarde(unittest.TestCase):
         plan, _ = self.sauver()
         self.assertTrue(plan.vide)
         self.assertEqual(os.listdir(chemin("Documents")), [])
+
+    def test_ancienne_corbeille_deplacee(self):
+        self.ecrire("a.txt", "v1")
+        self.sauver()
+        self.ecrire("a.txt", "version 2")
+        self.sauver()
+        nouvelle = os.path.join(self.dst, "_sovDrive", "Corbeille")
+        ancienne = os.path.join(self.dst, "Corbeille")
+        session = "2026-01-01_00h00m02"
+        os.rename(nouvelle, ancienne)
+        os.makedirs(os.path.join(ancienne, "à moi"))
+        s = m.Sauvegarde(self.src, self.dst)
+        self.assertEqual(s.contenu_corbeille(), [(session, 2)])
+        self.assertEqual(os.listdir(ancienne), ["à moi"])       # rien d'étranger n'est touché
+        os.rename(os.path.join(nouvelle, session), os.path.join(ancienne, session))
+        os.rmdir(os.path.join(ancienne, "à moi"))
+        self.sauver()
+        self.assertFalse(os.path.exists(ancienne))
+        self.assertEqual(self.lire("_sovDrive", "Corbeille", session, "a.txt"), "v1")
 
     def test_nom_de_la_copie(self):
         nom = lambda source: os.path.basename(m.Sauvegarde(source, self.dst).miroir)
@@ -441,7 +460,7 @@ class TestTelephone(unittest.TestCase):
         _, bilan = self.sauver()
         self.assertEqual(sorted(self.pilote.lus), ["2026 - Famille.docx", "IMG-2.jpg"])
         self.assertEqual(bilan.mis_en_corbeille, 1)
-        self.assertEqual(self.lire("Corbeille", "2026-01-01_00h00m03", "Famille",
+        self.assertEqual(self.lire("_sovDrive", "Corbeille", "2026-01-01_00h00m03", "Famille",
                                    "2026 - Famille.docx"), b"word 2026")
 
     def test_grand_dossier_relu_une_seule_fois(self):

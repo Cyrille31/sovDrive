@@ -4,7 +4,7 @@
 
 Sauvegarde incrémentale d'un dossier, OneDrive ou non, ou d'un téléphone branché en USB, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
 
-Version 0.5.0 - CGExcel - Cyrille Gindre - © 2026
+Version 0.6.0 - CGExcel - Cyrille Gindre - © 2026
 
 ## Installation (Windows 10 ou 11)
 
@@ -47,10 +47,10 @@ Seuls les fichiers nouveaux ou modifiés sont transférés. Rien n'est modifié 
 | Dossier | Contenu |
 |---|---|
 | Nom du dossier sauvegardé (ex. `OneDrive`) | Copie de la source, lisible directement dans l'Explorateur |
-| `Corbeille\<date_heure> - <nom>` | Fichiers remplacés ou supprimés lors de cette session, pour cette source |
+| `_sovDrive\Corbeille\<date_heure> - <nom>` | Fichiers remplacés ou supprimés lors de cette session, pour cette source |
 | `_sovDrive` | Journaux (`journaux\<date_heure> - <nom>.txt`) et données techniques |
 
-**Vider la Corbeille…** supprime définitivement les sessions choisies. Pour restaurer un fichier, il suffit de le recopier depuis la copie ou depuis `Corbeille`.
+**Vider la Corbeille…** supprime définitivement les sessions choisies. Pour restaurer un fichier, il suffit de le recopier depuis la copie ou depuis la Corbeille (bouton **Ouvrir dans l'Explorateur** de la même fenêtre). Avant la version 0.6.0, la Corbeille était à côté des copies ; elle est déplacée automatiquement.
 
 Avant la version 0.3.1, la copie s'appelait toujours `Sauvegarde`. Elle est renommée à la sauvegarde suivante, sans rien recopier.
 

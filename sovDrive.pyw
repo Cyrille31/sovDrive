@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - fenêtre principale (double-cliquer sur ce fichier)
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.5.0
+#  Version : 0.6.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -55,7 +55,7 @@ class Fenetre(tk.Tk):
         if self.source.get() and self.destination.get():
             self.paires.setdefault(self.source.get(), self.destination.get())
         self.dernier_telephone = list(config.get("telephone", []))
-        self.reserve = tk.StringVar(value=str(config.get("reserve", 20)))
+        self.reserve = tk.StringVar(value=f"{config.get('reserve', 20):g}")
 
         cadre = ttk.Frame(self, padding=14)
         cadre.pack(fill="both", expand=True)
@@ -211,6 +211,7 @@ class Fenetre(tk.Tk):
                     self.etat["text"] = reste[0]
                     continue
                 self.occupe = False
+                self._montrer_progression()     # dernier état, souvent 100 %
                 for b in self.boutons:
                     b["state"] = "normal"
                 self.b_arret["state"] = "disabled"
@@ -231,13 +232,16 @@ class Fenetre(tk.Tk):
         except queue.Empty:
             pass
         if self.occupe:
-            fait, total, nom = self.suivi.etat
-            self.barre["value"] = 1000 * fait / total if total else 0
-            if total:
-                nom = nom if len(nom) < 80 else "…" + nom[-79:]
-                self.detail["text"] = (f"{moteur.taille_lisible(fait)} / "
-                                       f"{moteur.taille_lisible(total)}   {nom}")
+            self._montrer_progression()
         self.after(150, self._relever)
+
+    def _montrer_progression(self):
+        fait, total, nom = self.suivi.etat
+        self.barre["value"] = 1000 * fait / total if total else 0
+        if total:
+            nom = nom if len(nom) < 80 else "…" + nom[-79:]
+            self.detail["text"] = (f"{moteur.taille_lisible(fait)} / "
+                                   f"{moteur.taille_lisible(total)}   {nom}")
 
     def ecrire(self, texte):
         self.texte["state"] = "normal"
@@ -450,6 +454,10 @@ class DialogueCorbeille(tk.Toplevel):
                    command=lambda: self.liste.selection_set(0, "end")).pack(side="left")
         ttk.Button(cadre, text="Supprimer définitivement",
                    command=self.supprimer).pack(side="left", padx=8)
+        if moteur.WINDOWS and sessions:
+            ttk.Button(cadre, text="Ouvrir dans l'Explorateur",
+                       command=lambda: os.startfile(sauvegarde.corbeille)).pack(
+                           side="left", padx=(0, 8))
         ttk.Button(cadre, text="Fermer", command=self.destroy).pack(side="left")
         self.grab_set()
 
