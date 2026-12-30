@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - moteur de sauvegarde
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.8.1
+#  Version : 0.9.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -37,7 +37,7 @@ from datetime import datetime, timedelta
 
 import sovdrive_telephone as tel
 
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 PHRASE_BAL = (
     "En échange, une seule chose vous est demandée, sur l'honneur : faire une "
     "bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser "
@@ -197,6 +197,25 @@ def empecher_veille(actif):
             0x80000000 | (0x1 if actif else 0))
 
 
+_fil = threading.local()        # priorité actuelle de chaque fil
+
+
+def regler_priorite(faible):
+    """Fait passer le fil en cours en arrière-plan : Windows sert alors les autres
+    programmes d'abord, pour le processeur comme pour les disques. Vrai si c'est fait."""
+    if faible == getattr(_fil, "faible", False):
+        return True
+    _fil.faible = faible
+    if not WINDOWS:
+        return True
+    import ctypes
+    k32 = ctypes.WinDLL("kernel32")
+    k32.GetCurrentThread.restype = ctypes.c_void_p
+    k32.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    # THREAD_MODE_BACKGROUND_BEGIN / _END
+    return bool(k32.SetThreadPriority(k32.GetCurrentThread(), 0x10000 if faible else 0x20000))
+
+
 # ------------------------------------------------------------------- analyse
 
 @dataclass
@@ -307,7 +326,8 @@ class Bilan:
 
 class Sauvegarde:
     def __init__(self, source, destination, reserve=20 * Go, suivi=None,
-                 nuage=None, arret=None, attente_max=180, telephone=None):
+                 nuage=None, arret=None, attente_max=180, telephone=None,
+                 pause=None, discret=None):
         if not source or not destination:
             raise ErreurSauvegarde("Indiquez le dossier à sauvegarder et la destination.")
         # Téléphone branché en USB (sans lettre de lecteur), ou None pour un dossier
@@ -317,7 +337,12 @@ class Sauvegarde:
         self.reserve = reserve
         self.suivi = suivi or Suivi()
         self.nuage = nuage or Nuage()
+        # Commandes données par la fenêtre, lues par le fil qui travaille
         self.arret = arret or threading.Event()
+        self.pause = pause or threading.Event()
+        self.discret = discret or threading.Event()     # priorité faible
+        self._eveille = False       # mise en veille du PC empêchée
+        self._etape = "Reprise…"    # message à remettre après une pause
         self.attente_max = attente_max
         # La copie porte le nom du dossier source
         nom = self.telephone.chemin[-1] if self.telephone and self.telephone.chemin else (
@@ -471,9 +496,24 @@ class Sauvegarde:
         shutil.rmtree(lp(self.temp), ignore_errors=True)
         os.makedirs(lp(self.temp), exist_ok=True)
 
-    def _stop(self):
+    def _stop(self, pause_possible=True):
+        """Point de contrôle : arrêt, pause, priorité. Renvoie la durée de la pause."""
         if self.arret.is_set():
             raise Interruption()
+        regler_priorite(self.discret.is_set())
+        if not pause_possible or not self.pause.is_set():
+            return 0
+        debut = time.monotonic()
+        self.suivi.message("En pause.")
+        if self._eveille:
+            empecher_veille(False)
+        while self.pause.is_set():
+            if self.arret.wait(0.2):
+                raise Interruption()
+        if self._eveille:
+            empecher_veille(True)
+        self.suivi.message(self._etape)
+        return time.monotonic() - debut
 
     # --------------------------------------------------------------- analyse
 
@@ -642,7 +682,7 @@ class Sauvegarde:
         """Attend que OneDrive ait rendu assez de place sur le disque du PC."""
         limite = time.monotonic() + self.attente_max
         while True:
-            self._stop()
+            limite += self._stop()
             libre = shutil.disk_usage(lp(self.source)).free
             if libre >= besoin + self.reserve:
                 return
@@ -668,7 +708,9 @@ class Sauvegarde:
             copies = 0
             with self._ouvrir_source(f.rel) as entree, open(temp, "wb") as sortie:
                 while True:
-                    self._stop()
+                    # Un téléphone supporte mal une lecture suspendue : la pause
+                    # attend alors la fin du fichier
+                    self._stop(pause_possible=not self.telephone)
                     bloc = entree.read(BLOC)
                     if not bloc:
                         break
@@ -762,6 +804,7 @@ class Sauvegarde:
                 bilan.erreurs.append((rel, e))
             for rel in plan.liens:
                 self._noter(f"NON SUIVI   {rel}")
+            self._eveille = True
             empecher_veille(True)
             try:
                 for f in plan.supprimes:
@@ -788,7 +831,8 @@ class Sauvegarde:
                         self._echec(bilan, rel, e)
                 for i, f in enumerate(plan.a_copier, 1):
                     self._stop()
-                    self.suivi.message(f"Copie {i} / {len(plan.a_copier)}")
+                    self._etape = f"Copie {i} / {len(plan.a_copier)}"
+                    self.suivi.message(self._etape)
                     self.suivi.progression(fait, total, f.rel)
                     try:
                         octets, remplace = self._copier(
@@ -816,6 +860,7 @@ class Sauvegarde:
                 self._noter(f"\nARRÊT : {e}")
                 raise
             finally:
+                self._eveille = False
                 empecher_veille(False)
             bilan.non_liberes = self._non_liberes(min(60, self.attente_max))
             self._noter("\n" + bilan.resume())
@@ -1036,11 +1081,16 @@ def main(argv=None):
     p.add_argument("--simulation", action="store_true", help="analyse sans rien copier")
     p.add_argument("--oui", action="store_true",
                    help="ne pas demander confirmation (sauf suppression massive ou dossier déjà présent)")
+    p.add_argument("--priorite-faible", action="store_true",
+                   help="laisser la priorité aux autres programmes")
     p.add_argument("--vider-corbeille", type=int, metavar="JOURS",
                    help="vide la Corbeille des sessions d'au moins JOURS jours (0 = tout)")
     a = p.parse_args(argv)
     try:
-        s = Lot(a.source, a.destination, int(a.reserve * Go), SuiviConsole())
+        discret = threading.Event()
+        if a.priorite_faible:
+            discret.set()
+        s = Lot(a.source, a.destination, int(a.reserve * Go), SuiviConsole(), discret=discret)
         if a.vider_corbeille is not None:
             sessions = s.contenu_corbeille(a.vider_corbeille)
             print(f"{len(sessions)} session(s), {taille_lisible(sum(o for _, o in sessions))}")

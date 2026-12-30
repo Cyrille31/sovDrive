@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.9.0 - 2026-12-30
+
+- Bouton « Pause / Reprendre ».
+- Case « Priorité faible », modifiable en cours de sauvegarde, pour garder un PC fluide (option `--priorite-faible` en ligne de commande).
+
 ## 0.8.1 - 2026-12-30
 
 - Vider la Corbeille dans un dossier OneDrive n'affiche plus « Accès refusé » alors que les fichiers sont effacés.

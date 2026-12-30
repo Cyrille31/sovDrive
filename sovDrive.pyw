@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - fenêtre principale (double-cliquer sur ce fichier)
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.8.1
+#  Version : 0.9.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -45,6 +45,8 @@ class Fenetre(tk.Tk):
         self.file = queue.Queue()
         self.suivi = SuiviFenetre(self.file)
         self.arret = threading.Event()
+        self.pause = threading.Event()
+        self.discret = threading.Event()        # priorité faible
         self.occupe = False
         self.fermer_ensuite = False
 
@@ -59,6 +61,9 @@ class Fenetre(tk.Tk):
         self.dernier_telephone = config.get("source_telephone") or (
             telephone.reunir([config["telephone"]]) if config.get("telephone") else "")
         self.reserve = tk.StringVar(value=f"{config.get('reserve', 20):g}")
+
+        self.faible = tk.BooleanVar(value=bool(config.get("priorite_faible", False)))
+        self.regler_priorite()
 
         cadre = ttk.Frame(self, padding=14)
         cadre.pack(fill="both", expand=True)
@@ -76,6 +81,9 @@ class Fenetre(tk.Tk):
         ttk.Label(cadre, text="Go à garder libres sur le PC").grid(row=2, column=0, sticky="w")
         ttk.Spinbox(cadre, from_=1, to=500, width=6, textvariable=self.reserve).grid(
             row=2, column=1, sticky="w", padx=8, pady=5)
+        ttk.Checkbutton(cadre, text="Priorité faible (pour utiliser le PC pendant la sauvegarde)",
+                        variable=self.faible, command=self.regler_priorite).grid(
+            row=2, column=1, columnspan=4, sticky="e")
 
         barre = ttk.Frame(cadre)
         barre.grid(row=3, column=0, columnspan=5, sticky="w", pady=10)
@@ -87,6 +95,9 @@ class Fenetre(tk.Tk):
         for b in self.boutons:
             b.pack(side="left", padx=(0, 8))
         self.boutons.append(self.b_telephone)
+        self.b_pause = ttk.Button(barre, text="Pause", command=self.basculer_pause,
+                                  state="disabled")
+        self.b_pause.pack(side="left", padx=(0, 8))
         self.b_arret = ttk.Button(barre, text="Arrêter", command=self.arreter, state="disabled")
         self.b_arret.pack(side="left", padx=(0, 8))
         ttk.Button(barre, text="À propos", command=self.a_propos).pack(side="left")
@@ -204,6 +215,7 @@ class Fenetre(tk.Tk):
             with open(CONFIG, "w", encoding="utf-8") as f:
                 json.dump({"source": self.source.get(), "destination": self.destination.get(),
                            "paires": self.paires, "source_telephone": self.dernier_telephone,
+                           "priorite_faible": self.faible.get(),
                            "reserve": float(self.reserve.get().replace(",", "."))}, f,
                           ensure_ascii=False, indent=2)
         except (OSError, ValueError):
@@ -217,16 +229,19 @@ class Fenetre(tk.Tk):
         except ValueError:
             raise moteur.ErreurSauvegarde("La réserve doit être un nombre d'au moins 1 Go.")
         return moteur.Lot(self.source.get().strip(), self.destination.get().strip(),
-                                 int(reserve * moteur.Go), self.suivi, arret=self.arret)
+                          int(reserve * moteur.Go), self.suivi, arret=self.arret,
+                          pause=self.pause, discret=self.discret)
 
     # ------------------------------------------------------------------ tâches
 
-    def _lancer(self, travail, suite, echec=lambda: None):
+    def _lancer(self, travail, suite, echec=lambda: None, pausable=False):
         """Exécute travail() dans un fil séparé puis suite(résultat) dans la fenêtre,
         ou echec() si le travail n'a pas abouti."""
         self.echec = echec
         self.occupe = True
         self.arret.clear()
+        self._fin_pause()
+        self.b_pause["state"] = "normal" if pausable else "disabled"
         self.suivi.etat = (0, 0, "")
         self.etat["text"] = "En cours…"
         for b in self.boutons:
@@ -260,6 +275,8 @@ class Fenetre(tk.Tk):
                 for b in self.boutons:
                     b["state"] = "normal"
                 self.b_arret["state"] = "disabled"
+                self.b_pause["state"] = "disabled"
+                self._fin_pause()
                 self.detail["text"] = ""
                 self.etat["text"] = "Prêt."
                 if self.fermer_ensuite:
@@ -306,7 +323,8 @@ class Fenetre(tk.Tk):
     def analyser(self, puis_copier):
         s = self._creer()
         if s:
-            self._lancer(s.analyser, lambda plan: self._apres_analyse(s, plan, puis_copier))
+            self._lancer(s.analyser, lambda plan: self._apres_analyse(s, plan, puis_copier),
+                         pausable=True)
 
     def _apres_analyse(self, s, plan, puis_copier):
         self.ecrire(plan.resume())
@@ -325,7 +343,7 @@ class Fenetre(tk.Tk):
         if messagebox.askyesno("sovDrive", question, icon="warning" if prudence else "question",
                                default="no" if prudence else "yes"):
             plan.accorder()
-            self._lancer(lambda: s.executer(plan), self._apres_copie)
+            self._lancer(lambda: s.executer(plan), self._apres_copie, pausable=True)
 
     def _apres_copie(self, bilan):
         texte = bilan.resume()
@@ -340,6 +358,22 @@ class Fenetre(tk.Tk):
         s = self._creer()
         if s:
             self._lancer(s.contenu_corbeille, lambda c: DialogueCorbeille(self, s, c))
+
+    def basculer_pause(self):
+        if self.pause.is_set():
+            self._fin_pause()
+        else:
+            self.pause.set()
+            self.b_pause["text"] = "Reprendre"
+            self.etat["text"] = "Pause demandée, à la fin de l'étape en cours…"
+
+    def _fin_pause(self):
+        self.pause.clear()
+        self.b_pause["text"] = "Pause"
+
+    def regler_priorite(self):
+        """Prise en compte aussitôt, même pendant une sauvegarde."""
+        (self.discret.set if self.faible.get() else self.discret.clear)()
 
     def arreter(self):
         self.arret.set()

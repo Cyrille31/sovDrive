@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.8.1 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.9.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
 import ctypes
@@ -373,6 +373,53 @@ class TestSauvegarde(unittest.TestCase):
         self.assertTrue(plan.vide)
         self.assertEqual(os.listdir(chemin("Documents")), [])
 
+    def _pause_au_message(self, debut, puis_arret=False):
+        """Suivi qui demande une pause au message donné, puis reprend (ou arrête)."""
+        suivi = m.Suivi()
+        suivi.recus, suivi.pause, suivi.arret = [], m.threading.Event(), m.threading.Event()
+
+        def message(texte):
+            suivi.recus.append(texte)
+            if texte.startswith(debut) and suivi.recus.count(texte) == 1:
+                suivi.pause.set()
+            if texte == "En pause.":
+                m.threading.Timer(0.1, suivi.arret.set if puis_arret else suivi.pause.clear).start()
+        suivi.message = message
+        return dict(suivi=suivi, pause=suivi.pause, arret=suivi.arret)
+
+    def test_pause_et_reprise(self):
+        for i in range(3):
+            self.ecrire(f"{i}.txt", str(i))
+        options = self._pause_au_message("Copie 2")
+        with mock.patch.object(m, "empecher_veille") as veille:
+            _, bilan = self.sauver(**options)
+        self.assertEqual((bilan.copies, bilan.interrompu), (3, False))
+        recus = options["suivi"].recus
+        i = recus.index("En pause.")
+        self.assertEqual(recus[i - 1:i + 3], ["Copie 2 / 3", "En pause.", "Copie 2 / 3", "Copie 3 / 3"])
+        # Le PC peut se mettre en veille pendant la pause
+        self.assertEqual([c.args[0] for c in veille.call_args_list], [True, False, True, False])
+
+    def test_arret_pendant_une_pause(self):
+        self.ecrire("a.txt", "a")
+        _, bilan = self.sauver(**self._pause_au_message("Copie 1", puis_arret=True))
+        self.assertTrue(bilan.interrompu)
+        self.assertEqual(bilan.copies, 0)
+
+    def test_priorite_changee_en_cours_de_route(self):
+        for i in range(3):
+            self.ecrire(f"{i}.txt", str(i))
+        discret, vus, suivi = m.threading.Event(), [], m.Suivi()
+
+        def message(texte):
+            vus.append(getattr(m._fil, "faible", False))
+            if texte.startswith("Copie"):
+                (discret.set if texte.startswith("Copie 2") else discret.clear)()
+        suivi.message = message
+        self.sauver(suivi=suivi, discret=discret)
+        self.assertEqual(vus[-3:], [False, False, True])
+        self.assertFalse(m._fil.faible)
+
     def test_plusieurs_dossiers_voisins(self):
         chef = os.path.join(self.base, "Chef")
         for nom in "ABC":
@@ -640,6 +687,30 @@ class TestTelephone(unittest.TestCase):
         plan, bilan = self.sauver()
         self.assertEqual((plan.supprimes, len(bilan.erreurs)), ([], 1))
 
+    def test_pause_entre_deux_fichiers(self):
+        """La lecture d'un fichier du téléphone n'est jamais suspendue au milieu."""
+        self.sauver()
+        self.f[self.RACINE + "Famille/a.txt"] = (b"a", 1.1e9)
+        self.f[self.RACINE + "Famille/b.txt"] = (b"b", 1.1e9)
+        pause, copies, vrai = m.threading.Event(), [], self.pilote.flux
+
+        def flux(ident):
+            pause.set()
+            return vrai(ident)
+        suivi = m.Suivi()
+
+        def message(texte):
+            if texte == "En pause.":
+                copies.append(sorted(os.listdir(os.path.join(self.dst, "_sovDrive", "temp", "Chat2Doc"))))
+                pause.clear()
+        suivi.message = message
+        source = tel.PREFIXE + "S23\\Interne\\Documents\\Chat2Doc"
+        s = m.Sauvegarde(source, self.dst, suivi=suivi, pause=pause,
+                         telephone=tel.Telephone(source, self.pilote))
+        with mock.patch.object(self.pilote, "flux", flux):
+            self.assertEqual(s.executer(s.analyser()).copies, 2)
+        self.assertEqual(copies, [["copie.tmp"], ["copie.tmp"]])    # lecture finie, avant contrôle
+
     def test_nom_impossible_sous_windows(self):
         self.f[self.RACINE + "Famille/a:b.txt"] = (b"x", 1e9)
         self.f[self.RACINE + "Famille/c\\..\\d.txt"] = (b"x", 1e9)
@@ -703,6 +774,23 @@ class TestWPD(unittest.TestCase):
             self.assertEqual(p.valeur(v, tel.DATE), 46000.5)
             self.assertIsNone(p.valeur(v, tel.PARENT))
             tel._liberer(v)
+
+    def test_priorite_du_fil(self):
+        lue = ctypes.c_uint32()
+
+        def priorite_disque():
+            k32 = ctypes.WinDLL("kernel32")
+            k32.GetCurrentThread.restype = ctypes.c_void_p
+            lire = ctypes.WinDLL("ntdll").NtQueryInformationThread
+            lire.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32,
+                             ctypes.c_void_p]
+            self.assertEqual(lire(k32.GetCurrentThread(), 22, ctypes.byref(lue), 4, None), 0)
+            return lue.value
+        self.assertEqual(priorite_disque(), 2)          # normale
+        self.assertTrue(m.regler_priorite(True))
+        self.assertEqual(priorite_disque(), 0)          # très faible
+        self.assertTrue(m.regler_priorite(False))
+        self.assertEqual(priorite_disque(), 2)
 
     def test_ouvrir_explorateur(self):
         with self.assertRaises(OSError):

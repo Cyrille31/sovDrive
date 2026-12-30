@@ -4,7 +4,7 @@
 
 Sauvegarde incrémentale d'un dossier, OneDrive ou non, ou d'un téléphone branché en USB, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
 
-Version 0.8.1 - CGExcel - Cyrille Gindre - © 2026
+Version 0.9.0 - CGExcel - Cyrille Gindre - © 2026
 
 ## Installation (Windows 10 ou 11)
 
@@ -31,6 +31,11 @@ Aucune autre bibliothèque n'est nécessaire.
 3. **Sauvegarder** refait l'analyse, demande confirmation, puis copie.
 
 On peut arrêter à tout moment : au lancement suivant, seuls les fichiers manquants sont repris.
+
+Pour utiliser le PC pendant une sauvegarde :
+
+- **Pause** la suspend, **Reprendre** la continue. Avec un téléphone, la pause attend la fin du fichier en cours. Pendant la pause, le PC peut se mettre en veille.
+- **Priorité faible** laisse passer les autres programmes d'abord. La case peut être cochée ou décochée en cours de sauvegarde ; décochée, la sauvegarde va à pleine vitesse.
 
 OneDrive doit être démarré et connecté. Si Windows affiche une notification signalant que Python ou sovDrive télécharge des fichiers, ne pas choisir « Bloquer l'application ».
 
