@@ -786,11 +786,12 @@ class TestWPD(unittest.TestCase):
                              ctypes.c_void_p]
             self.assertEqual(lire(k32.GetCurrentThread(), 22, ctypes.byref(lue), 4, None), 0)
             return lue.value
-        self.assertEqual(priorite_disque(), 2)          # normale
+        depart = priorite_disque()      # 2 en général, 1 sur les machines de GitHub
+        self.assertGreater(depart, 0)
         self.assertTrue(m.regler_priorite(True))
         self.assertEqual(priorite_disque(), 0)          # très faible
         self.assertTrue(m.regler_priorite(False))
-        self.assertEqual(priorite_disque(), 2)
+        self.assertEqual(priorite_disque(), depart)
 
     def test_ouvrir_explorateur(self):
         with self.assertRaises(OSError):
