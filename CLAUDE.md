@@ -1,0 +1,36 @@
+# sovDrive - consignes pour Claude Code
+
+Outil Windows de sauvegarde incrémentale d'un dossier OneDrive vers un disque externe. Répondre en français.
+
+## Fichiers
+
+- `sovdrive_moteur.py` : analyse, copie, Corbeille, ligne de commande. Bibliothèque standard uniquement.
+- `sovDrive.pyw` : fenêtre Tkinter. Le travail se fait dans un fil séparé, qui parle à la fenêtre par une file.
+- `sovDrive.svg` : logo d'origine ; `sovDrive.png` et `sovDrive.ico` en sont tirés.
+- `test_sovdrive.py` : tests, à lancer avec `python -m unittest` avant chaque commit.
+
+## Règles à ne pas casser
+
+- Ne jamais écrire ni supprimer dans la source. Seule exception : `Nuage.liberer`, réservée aux fichiers qui étaient en ligne uniquement avant la copie.
+- L'analyse ne doit ouvrir aucun fichier de la source : cela déclencherait son téléchargement.
+- Rien ne disparaît de `Sauvegarde` sans passer par `Corbeille`. L'ancienne version n'est déplacée qu'une fois la nouvelle copiée et vérifiée.
+- Un élément illisible de la source n'est pas un élément supprimé.
+- Seule l'action explicite « Vider la Corbeille » efface définitivement, après confirmation.
+- Tout chemin passé au système de fichiers passe par `lp()` (chemins de plus de 260 caractères).
+
+## À valider sous Windows
+
+Les tests simulent OneDrive. Restent à vérifier en réel : détection des fichiers en ligne, libération par `SetFileAttributesW`, chemins longs, mise en veille.
+
+## Pistes
+
+- Reconnaître les fichiers déplacés ou renommés pour ne pas les retélécharger.
+- Télécharger plusieurs petits fichiers en parallèle.
+- Produire un `.exe` autonome.
+
+## Conventions CGExcel
+
+- Version sémantique, à tenir à jour dans `VERSION`, `sovdrive_moteur.py`, les cartouches, `README.md` et `CHANGELOG.md`. La mentionner dans les messages de commit.
+- Pousser directement sur `main`, sans branche ni pull request, sauf demande contraire. Si l'environnement l'impose, le signaler.
+- Licence MIT + BAL 1.0. Partout où elle est mentionnée hors `LICENSE`, ajouter : « En échange, une seule chose vous est demandée, sur l'honneur : faire une bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser un papier… c'est vous qui voyez. »
+- Signaler explicitement tout fichier caché créé ou modifié (`.github/…`, `.gitignore`).

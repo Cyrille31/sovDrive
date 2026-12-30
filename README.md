@@ -1,2 +1,76 @@
+<img src="sovDrive.png" alt="Logo sovDrive" width="128">
+
 # sovDrive
-Sauvegarde en delta d'un drive sur un disque dur local
+
+Sauvegarde incrémentale d'un dossier, OneDrive ou non, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
+
+Version 0.1.1 - CGExcel - Cyrille Gindre - © 2026
+
+## Installation (Windows 10 ou 11)
+
+1. Installer Python 3.9 ou plus récent depuis [python.org](https://www.python.org/downloads/).
+2. Placer `sovDrive.pyw`, `sovdrive_moteur.py` et `sovDrive.ico` dans le même dossier.
+3. Double-cliquer sur `sovDrive.pyw`.
+
+Aucune autre bibliothèque n'est nécessaire.
+
+## Utilisation
+
+1. Choisir le dossier à sauvegarder et un dossier de destination sur le disque externe.
+2. **Analyser** montre ce qui serait fait, sans rien copier ni télécharger.
+3. **Sauvegarder** refait l'analyse, demande confirmation, puis copie.
+
+On peut arrêter à tout moment : au lancement suivant, seuls les fichiers manquants sont repris.
+
+OneDrive doit être démarré et connecté. Si Windows affiche une notification signalant que Python télécharge des fichiers, ne pas choisir « Bloquer l'application ».
+
+## Contenu de la destination
+
+| Dossier | Contenu |
+|---|---|
+| `Sauvegarde` | Copie de la source, lisible directement dans l'Explorateur |
+| `Corbeille\<date_heure>` | Fichiers remplacés ou supprimés lors de cette session |
+| `_sovDrive` | Journaux et données techniques |
+
+**Vider la Corbeille…** supprime définitivement les sessions choisies. Pour restaurer un fichier, il suffit de le recopier depuis `Sauvegarde` ou `Corbeille`.
+
+## Fonctionnement
+
+- Un fichier est jugé modifié si sa taille ou sa date de modification a changé.
+- Les fichiers en ligne sont téléchargés un par un. Après la copie, sovDrive demande à OneDrive de les remettre « en ligne uniquement ». Les fichiers déjà présents sur le PC y restent.
+- Si l'espace libre du PC descend sous la réserve choisie (20 Go par défaut), sovDrive attend que OneDrive libère de la place.
+- Chaque copie est relue et comparée à l'original avant de remplacer l'ancienne version.
+
+## Sécurités
+
+- La source n'est jamais modifiée ni supprimée.
+- Un dossier source illisible n'est pas pris pour un dossier supprimé.
+- Une source vide est refusée, et une disparition massive de fichiers demande une confirmation renforcée.
+- Une destination ne peut servir qu'à un seul dossier source.
+
+## Limites
+
+- Un fichier renommé ou déplacé est recopié, et son ancien emplacement va dans la Corbeille.
+- Un fichier modifié sans changement de taille ni de date n'est pas détecté.
+- Les droits d'accès et la date de création ne sont pas conservés.
+- Les verrous Office (`~$…`), `desktop.ini` et `Thumbs.db` sont ignorés ; les liens symboliques et jonctions ne sont pas suivis.
+
+## Ligne de commande
+
+```
+py sovdrive_moteur.py "C:\Users\moi\OneDrive\Documents" "E:\sov OneDrive" --simulation
+py sovdrive_moteur.py "C:\Users\moi\OneDrive\Documents" "E:\sov OneDrive"
+py sovdrive_moteur.py "C:\Users\moi\OneDrive\Documents" "E:\sov OneDrive" --vider-corbeille 90
+```
+
+## Tests
+
+```
+py -m unittest
+```
+
+## Licence
+
+MIT + BAL 1.0 — Bonne Action License (voir `LICENSE`).
+
+En échange, une seule chose vous est demandée, sur l'honneur : faire une bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser un papier… c'est vous qui voyez.

@@ -1,0 +1,666 @@
+# -*- coding: utf-8 -*-
+# =============================================================================
+#  sovDrive - moteur de sauvegarde
+#  CGExcel - Cyrille Gindre - (c) 2026
+#  Version : 0.1.1
+#  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
+#  En échange, une seule chose vous est demandée, sur l'honneur : faire une
+#  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
+#  un papier… c'est vous qui voyez.
+# =============================================================================
+"""Copie incrémentale d'un dossier (OneDrive ou non) vers un disque externe.
+
+Arborescence créée dans le dossier de destination :
+    Sauvegarde/                 copie conforme de la source
+    Corbeille/<date_heure>/     fichiers remplacés ou supprimés, par session
+    _sovDrive/                  repère, journaux, fichiers temporaires
+
+La source n'est jamais modifiée. Seule action sur elle : redemander à OneDrive
+de laisser « en ligne uniquement » un fichier qui l'était avant la copie.
+"""
+
+import argparse
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+VERSION = "0.1.1"
+PHRASE_BAL = (
+    "En échange, une seule chose vous est demandée, sur l'honneur : faire une "
+    "bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser "
+    "un papier… c'est vous qui voyez."
+)
+
+WINDOWS = os.name == "nt"
+Go = 1024 ** 3
+BLOC = 4 * 1024 * 1024
+TOLERANCE_DATE = 2.0            # secondes (précision des disques exFAT)
+ERREURS_DE_SUITE_MAX = 20
+
+DOSSIER_MIROIR = "Sauvegarde"
+DOSSIER_CORBEILLE = "Corbeille"
+DOSSIER_TECHNIQUE = "_sovDrive"
+FORMAT_SESSION = "%Y-%m-%d_%Hh%Mm%S"
+MOTIF_SESSION = re.compile(r"^\d{4}-\d{2}-\d{2}_\d{2}h\d{2}m\d{2}$")
+
+# Fichiers système ou verrous temporaires, sans intérêt dans une sauvegarde
+IGNORES = ("~$*", "thumbs.db", "desktop.ini",
+           ".849c9593-d756-4e56-8d6e-42412f2a707b")
+
+# Attributs Windows des fichiers OneDrive
+ATTR_OFFLINE = 0x1000
+ATTR_RECALL_ON_OPEN = 0x40000
+ATTR_PINNED = 0x80000
+ATTR_UNPINNED = 0x100000
+ATTR_RECALL_ON_DATA_ACCESS = 0x400000
+ATTRS_EN_LIGNE = ATTR_OFFLINE | ATTR_RECALL_ON_OPEN | ATTR_RECALL_ON_DATA_ACCESS
+TAG_JONCTION = 0xA0000003
+
+
+class ErreurSauvegarde(Exception):
+    """Erreur qui interdit de commencer ou de poursuivre la sauvegarde."""
+
+
+class Interruption(Exception):
+    """Arrêt demandé par l'utilisateur."""
+
+
+# --------------------------------------------------------------- utilitaires
+
+def lp(chemin):
+    """Chemin absolu, avec le préfixe Windows levant la limite de 260 caractères."""
+    chemin = os.path.abspath(chemin)
+    if not WINDOWS or chemin.startswith("\\\\?\\"):
+        return chemin
+    if chemin.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + chemin[2:]
+    return "\\\\?\\" + chemin
+
+
+def cle(rel):
+    """Clé de comparaison : Windows ne distingue pas majuscules et minuscules."""
+    return rel.lower() if WINDOWS else rel
+
+
+def taille_lisible(n):
+    for unite in ("octets", "Ko", "Mo", "Go"):
+        if n < 1024:
+            return f"{n:.0f} {unite}" if unite == "octets" else f"{n:.1f} {unite}".replace(".", ",")
+        n /= 1024
+    return f"{n:.2f} To".replace(".", ",")
+
+
+def est_ignore(nom):
+    return any(fnmatch.fnmatchcase(nom.lower(), motif) for motif in IGNORES)
+
+
+def est_dans(enfant, parent):
+    enfant = os.path.normcase(os.path.realpath(enfant))
+    parent = os.path.normcase(os.path.realpath(parent))
+    try:
+        return os.path.commonpath([enfant, parent]) == parent
+    except ValueError:          # lecteurs différents
+        return False
+
+
+class Suivi:
+    """Compte rendu d'avancement ; l'interface en fournit sa propre version."""
+
+    def message(self, texte):
+        pass
+
+    def progression(self, fait, total, nom):
+        pass
+
+
+class Nuage:
+    """Accès à l'état OneDrive des fichiers (sans effet hors de Windows)."""
+
+    def en_ligne(self, infos):
+        return bool(getattr(infos, "st_file_attributes", 0) & ATTRS_EN_LIGNE)
+
+    def liberer(self, chemin):
+        """Équivalent de « Libérer de l'espace » (attrib +U -P). OneDrive agit
+        ensuite de lui-même, et jamais sur un fichier non synchronisé."""
+        if not WINDOWS:
+            return
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.SetFileAttributesW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD]
+        k32.SetFileAttributesW.restype = wintypes.BOOL
+        actuels = os.lstat(chemin).st_file_attributes
+        # Seuls ces attributs sont acceptés par SetFileAttributesW
+        modifiables = 0x1 | 0x2 | 0x4 | 0x20 | 0x2000
+        voulus = (actuels & modifiables) | ATTR_UNPINNED
+        if not k32.SetFileAttributesW(chemin, voulus):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+def empecher_veille(actif):
+    """Évite la mise en veille du PC. À appeler depuis le fil qui travaille."""
+    if WINDOWS:
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(
+            0x80000000 | (0x1 if actif else 0))
+
+
+# ------------------------------------------------------------------- analyse
+
+@dataclass
+class Fichier:
+    rel: str
+    taille: int
+    date: float
+    en_ligne: bool = False
+
+
+@dataclass
+class Inventaire:
+    fichiers: dict = field(default_factory=dict)
+    dossiers: dict = field(default_factory=dict)
+    illisibles: list = field(default_factory=list)      # (rel, erreur)
+    liens: list = field(default_factory=list)
+
+
+@dataclass
+class Plan:
+    session: str
+    nouveaux: list
+    modifies: list
+    supprimes: list
+    dossiers_a_creer: list
+    dossiers_a_retirer: list
+    illisibles: list
+    liens: list
+    nb_miroir: int
+    nb_source: int
+
+    @property
+    def a_copier(self):
+        return self.nouveaux + self.modifies
+
+    @property
+    def octets(self):
+        return sum(f.taille for f in self.a_copier)
+
+    @property
+    def octets_en_ligne(self):
+        return sum(f.taille for f in self.a_copier if f.en_ligne)
+
+    @property
+    def suppression_massive(self):
+        return len(self.supprimes) > 20 and len(self.supprimes) > 0.2 * self.nb_miroir
+
+    @property
+    def vide(self):
+        return not (self.a_copier or self.supprimes or self.dossiers_a_creer
+                    or self.dossiers_a_retirer)
+
+    def resume(self):
+        lignes = [
+            f"Fichiers dans la source : {self.nb_source}",
+            f"Nouveaux : {len(self.nouveaux)}",
+            f"Modifiés : {len(self.modifies)}",
+            f"Supprimés de la source (iront dans la Corbeille) : {len(self.supprimes)}",
+            f"Volume à copier : {taille_lisible(self.octets)}, dont "
+            f"{taille_lisible(self.octets_en_ligne)} à télécharger depuis OneDrive",
+        ]
+        if self.illisibles:
+            lignes.append(f"Éléments illisibles : {len(self.illisibles)} (voir le journal)")
+        if self.liens:
+            lignes.append(f"Raccourcis système non suivis : {len(self.liens)}")
+        return "\n".join(lignes)
+
+
+@dataclass
+class Bilan:
+    copies: int = 0
+    octets: int = 0
+    mis_en_corbeille: int = 0
+    erreurs: list = field(default_factory=list)
+    non_liberes: int = 0
+    interrompu: bool = False
+    journal: str = ""
+
+    def resume(self):
+        etat = "Sauvegarde interrompue" if self.interrompu else (
+            "Sauvegarde terminée AVEC DES ERREURS" if self.erreurs else "Sauvegarde terminée")
+        lignes = [
+            etat,
+            f"Fichiers copiés : {self.copies} ({taille_lisible(self.octets)})",
+            f"Fichiers mis dans la Corbeille : {self.mis_en_corbeille}",
+            f"Erreurs : {len(self.erreurs)}",
+        ]
+        if self.non_liberes:
+            lignes.append(f"Fichiers que OneDrive n'a pas encore libérés du PC : {self.non_liberes}")
+        if self.interrompu or self.erreurs:
+            lignes.append("Relancez sovDrive : seuls les fichiers manquants seront repris.")
+        lignes.append(f"Journal : {self.journal}")
+        return "\n".join(lignes)
+
+
+class Sauvegarde:
+    def __init__(self, source, destination, reserve=20 * Go, suivi=None,
+                 nuage=None, arret=None, attente_max=180):
+        if not source or not destination:
+            raise ErreurSauvegarde("Indiquez le dossier à sauvegarder et la destination.")
+        self.source = os.path.abspath(source)
+        self.destination = os.path.abspath(destination)
+        self.reserve = reserve
+        self.suivi = suivi or Suivi()
+        self.nuage = nuage or Nuage()
+        self.arret = arret or threading.Event()
+        self.attente_max = attente_max
+        self.miroir = os.path.join(self.destination, DOSSIER_MIROIR)
+        self.corbeille = os.path.join(self.destination, DOSSIER_CORBEILLE)
+        self.technique = os.path.join(self.destination, DOSSIER_TECHNIQUE)
+        self.repere = os.path.join(self.technique, "destination.json")
+        self._a_verifier = []       # fichiers dont la libération est demandée
+        self._journal = None
+
+    # ------------------------------------------------------------- contrôles
+
+    def verifier(self):
+        if not os.path.isdir(lp(self.source)):
+            raise ErreurSauvegarde(f"Dossier à sauvegarder introuvable : {self.source}")
+        if not os.path.isdir(lp(self.destination)):
+            raise ErreurSauvegarde(
+                f"Destination introuvable : {self.destination}\nLe disque est-il branché ?")
+        if est_dans(self.destination, self.source) or est_dans(self.source, self.destination):
+            raise ErreurSauvegarde(
+                "La source et la destination ne doivent pas être l'une dans l'autre.")
+        if os.path.exists(lp(self.repere)):
+            try:
+                with open(lp(self.repere), encoding="utf-8") as f:
+                    connue = json.load(f)["source"]
+            except (OSError, ValueError, KeyError) as e:
+                raise ErreurSauvegarde(f"Repère illisible : {self.repere} ({e})")
+            if os.path.normcase(connue) != os.path.normcase(self.source):
+                raise ErreurSauvegarde(
+                    "Cette destination contient déjà la sauvegarde d'un autre dossier :\n"
+                    f"{connue}\nChoisissez un autre dossier de destination.")
+        elif os.path.exists(lp(self.miroir)) or os.path.exists(lp(self.corbeille)):
+            raise ErreurSauvegarde(
+                f"La destination contient déjà un dossier « {DOSSIER_MIROIR} » ou "
+                f"« {DOSSIER_CORBEILLE} » que sovDrive n'a pas créé. "
+                "Choisissez un autre dossier de destination.")
+
+    def _preparer_destination(self):
+        for d in (self.miroir, self.corbeille, os.path.join(self.technique, "journaux")):
+            os.makedirs(lp(d), exist_ok=True)
+        temp = os.path.join(self.technique, "temp")
+        shutil.rmtree(lp(temp), ignore_errors=True)
+        os.makedirs(lp(temp), exist_ok=True)
+        if not os.path.exists(lp(self.repere)):
+            with open(lp(self.repere), "w", encoding="utf-8") as f:
+                json.dump({"source": self.source, "version": VERSION}, f, ensure_ascii=False)
+
+    def _stop(self):
+        if self.arret.is_set():
+            raise Interruption()
+
+    # --------------------------------------------------------------- analyse
+
+    def inventorier(self, racine, est_source):
+        """Parcourt une arborescence sans ouvrir (donc sans télécharger) un fichier."""
+        inv = Inventaire()
+        pile = [""]
+        while pile:
+            self._stop()
+            rel_dossier = pile.pop()
+            try:
+                with os.scandir(lp(os.path.join(racine, rel_dossier))) as it:
+                    entrees = list(it)
+            except OSError as e:
+                if not rel_dossier:
+                    raise ErreurSauvegarde(f"Lecture impossible : {racine} ({e})")
+                inv.illisibles.append((rel_dossier, str(e)))
+                continue
+            for entree in entrees:
+                rel = os.path.join(rel_dossier, entree.name)
+                if est_source and est_ignore(entree.name):
+                    continue
+                try:
+                    infos = entree.stat(follow_symlinks=False)
+                except OSError as e:
+                    inv.illisibles.append((rel, str(e)))
+                    continue
+                if (stat.S_ISLNK(infos.st_mode)
+                        or getattr(infos, "st_reparse_tag", 0) == TAG_JONCTION):
+                    inv.liens.append(rel)
+                elif stat.S_ISDIR(infos.st_mode):
+                    inv.dossiers[cle(rel)] = rel
+                    pile.append(rel)
+                elif stat.S_ISREG(infos.st_mode):
+                    inv.fichiers[cle(rel)] = Fichier(
+                        rel, infos.st_size, infos.st_mtime,
+                        est_source and self.nuage.en_ligne(infos))
+            if est_source and len(inv.fichiers) % 50 == 0:
+                self.suivi.message(f"Analyse : {len(inv.fichiers)} fichiers…")
+        return inv
+
+    def analyser(self):
+        self.verifier()
+        self.suivi.message("Analyse de la source…")
+        src = self.inventorier(self.source, True)
+        self.suivi.message("Analyse de la sauvegarde existante…")
+        dst = (self.inventorier(self.miroir, False)
+               if os.path.isdir(lp(self.miroir)) else Inventaire())
+        if dst.illisibles:
+            raise ErreurSauvegarde(
+                f"Une partie de la sauvegarde existante est illisible : {dst.illisibles[0]}. "
+                "Vérifiez le disque externe.")
+        if dst.fichiers and not src.fichiers:
+            raise ErreurSauvegarde(
+                "Le dossier source ne contient aucun fichier alors que la sauvegarde en "
+                "contient. Par sécurité, rien n'a été modifié.")
+
+        proteges = [cle(rel) for rel, _ in src.illisibles]
+
+        def protege(k):
+            """Vrai si l'élément se trouve là où la source n'a pas pu être lue."""
+            return any(k == p or k.startswith(p + os.sep) for p in proteges)
+
+        nouveaux, modifies = [], []
+        for k, f in src.fichiers.items():
+            ancien = dst.fichiers.get(k)
+            if ancien is None:
+                nouveaux.append(f)
+            elif (ancien.taille != f.taille
+                  or abs(ancien.date - f.date) > TOLERANCE_DATE):
+                modifies.append(f)
+        supprimes = [f for k, f in dst.fichiers.items()
+                     if k not in src.fichiers and not protege(k)]
+        ordre = lambda f: f.rel.lower()
+        return Plan(
+            session=datetime.now().strftime(FORMAT_SESSION),
+            nouveaux=sorted(nouveaux, key=ordre),
+            modifies=sorted(modifies, key=ordre),
+            supprimes=sorted(supprimes, key=ordre),
+            dossiers_a_creer=sorted(r for k, r in src.dossiers.items() if k not in dst.dossiers),
+            # du plus profond au moins profond
+            dossiers_a_retirer=sorted(
+                (r for k, r in dst.dossiers.items()
+                 if k not in src.dossiers and not protege(k)),
+                key=lambda r: r.count(os.sep), reverse=True),
+            illisibles=src.illisibles, liens=src.liens,
+            nb_miroir=len(dst.fichiers), nb_source=len(src.fichiers))
+
+    # ------------------------------------------------------------- exécution
+
+    def _noter(self, texte):
+        if self._journal:
+            self._journal.write(texte + "\n")
+            self._journal.flush()
+
+    def _vers_corbeille(self, rel, session):
+        cible = os.path.join(self.corbeille, session, rel)
+        base, n = cible, 1
+        while os.path.lexists(lp(cible)):
+            n += 1
+            cible = f"{base}.{n}"
+        os.makedirs(lp(os.path.dirname(cible)), exist_ok=True)
+        os.replace(lp(os.path.join(self.miroir, rel)), lp(cible))
+
+    def _attendre_place(self, besoin):
+        """Attend que OneDrive ait rendu assez de place sur le disque du PC."""
+        limite = time.monotonic() + self.attente_max
+        while True:
+            self._stop()
+            libre = shutil.disk_usage(lp(self.source)).free
+            if libre >= besoin + self.reserve:
+                return
+            if time.monotonic() > limite:
+                raise OSError(
+                    f"place insuffisante sur le disque du PC ({taille_lisible(libre)} libres, "
+                    f"{taille_lisible(besoin)} nécessaires en plus de la réserve de "
+                    f"{taille_lisible(self.reserve)})")
+            self.suivi.message("Attente : OneDrive libère de la place sur le PC…")
+            time.sleep(min(2, self.attente_max or 0.01))
+
+    def _copier(self, f, session, avance):
+        src = lp(os.path.join(self.source, f.rel))
+        dst = os.path.join(self.miroir, f.rel)
+        temp = lp(os.path.join(self.technique, "temp", "copie.tmp"))
+        avant = os.lstat(src)
+        en_ligne = self.nuage.en_ligne(avant)
+        if en_ligne:
+            self._attendre_place(avant.st_size)
+        if shutil.disk_usage(lp(self.destination)).free < avant.st_size + 64 * 1024 * 1024:
+            raise OSError("place insuffisante sur le disque de sauvegarde")
+        try:
+            lu = hashlib.blake2b()
+            copies = 0
+            with open(src, "rb") as entree, open(temp, "wb") as sortie:
+                while True:
+                    self._stop()
+                    bloc = entree.read(BLOC)
+                    if not bloc:
+                        break
+                    sortie.write(bloc)
+                    lu.update(bloc)
+                    copies += len(bloc)
+                    avance(copies)
+                sortie.flush()
+                os.fsync(sortie.fileno())
+            apres = os.lstat(src)
+            if (copies != apres.st_size or apres.st_size != avant.st_size
+                    or apres.st_mtime != avant.st_mtime):
+                raise OSError("fichier modifié pendant la copie, à reprendre au prochain lancement")
+            relu = hashlib.blake2b()
+            with open(temp, "rb") as controle:
+                while True:
+                    self._stop()
+                    bloc = controle.read(BLOC)
+                    if not bloc:
+                        break
+                    relu.update(bloc)
+            if relu.digest() != lu.digest():
+                raise OSError("la copie relue diffère de l'original")
+            os.utime(temp, ns=(avant.st_atime_ns, avant.st_mtime_ns))
+            os.makedirs(lp(os.path.dirname(dst)), exist_ok=True)
+            # L'ancienne version n'est déplacée qu'une fois la nouvelle prête
+            if os.path.lexists(lp(dst)):
+                self._vers_corbeille(f.rel, session)
+                remplace = 1
+            else:
+                remplace = 0
+            os.replace(temp, lp(dst))
+            return copies, remplace
+        finally:
+            if os.path.exists(temp):
+                try:
+                    os.remove(temp)
+                except OSError:
+                    pass
+            if en_ligne:
+                try:
+                    self.nuage.liberer(src)
+                    self._a_verifier.append(src)
+                except OSError as e:
+                    self._noter(f"NON LIBÉRÉ  {f.rel} : {e}")
+
+    def _non_liberes(self, attente):
+        limite = time.monotonic() + attente
+        while True:
+            reste = []
+            for chemin in self._a_verifier:
+                try:
+                    if not self.nuage.en_ligne(os.lstat(chemin)):
+                        reste.append(chemin)
+                except OSError:
+                    pass
+            self._a_verifier = reste
+            if not reste or self.arret.is_set() or time.monotonic() > limite:
+                return len(reste)
+            self.suivi.message(f"OneDrive libère encore {len(reste)} fichiers du PC…")
+            time.sleep(2)
+
+    def executer(self, plan):
+        self.verifier()
+        self._preparer_destination()
+        bilan = Bilan(journal=os.path.join(
+            self.technique, "journaux", plan.session + ".txt"))
+        total, fait, de_suite = plan.octets, 0, 0
+        with open(lp(bilan.journal), "w", encoding="utf-8-sig") as self._journal:
+            self._noter(f"sovDrive {VERSION} - session {plan.session}")
+            self._noter(f"Source : {self.source}\nDestination : {self.destination}\n")
+            self._noter(plan.resume() + "\n")
+            for rel, e in plan.illisibles:
+                self._noter(f"ILLISIBLE   {rel} : {e}")
+                bilan.erreurs.append((rel, e))
+            for rel in plan.liens:
+                self._noter(f"NON SUIVI   {rel}")
+            empecher_veille(True)
+            try:
+                for f in plan.supprimes:
+                    self._stop()
+                    try:
+                        self._vers_corbeille(f.rel, plan.session)
+                        bilan.mis_en_corbeille += 1
+                        self._noter(f"CORBEILLE   {f.rel}")
+                    except OSError as e:
+                        self._echec(bilan, f.rel, e)
+                for rel in plan.dossiers_a_retirer:
+                    try:
+                        os.rmdir(lp(os.path.join(self.miroir, rel)))
+                    except OSError:
+                        pass            # dossier non vide : on le garde
+                for rel in plan.dossiers_a_creer:
+                    try:
+                        os.makedirs(lp(os.path.join(self.miroir, rel)), exist_ok=True)
+                    except OSError as e:
+                        self._echec(bilan, rel, e)
+                for i, f in enumerate(plan.a_copier, 1):
+                    self._stop()
+                    self.suivi.message(f"Copie {i} / {len(plan.a_copier)}")
+                    self.suivi.progression(fait, total, f.rel)
+                    try:
+                        octets, remplace = self._copier(
+                            f, plan.session,
+                            lambda n, base=fait, nom=f.rel:
+                                self.suivi.progression(base + n, total, nom))
+                        bilan.copies += 1
+                        bilan.octets += octets
+                        bilan.mis_en_corbeille += remplace
+                        de_suite = 0
+                        self._noter(f"{'REMPLACÉ ' if remplace else 'COPIÉ    '}   {f.rel}")
+                    except OSError as e:
+                        self._echec(bilan, f.rel, e)
+                        de_suite += 1
+                        if de_suite >= ERREURS_DE_SUITE_MAX:
+                            raise ErreurSauvegarde(
+                                f"{de_suite} erreurs de suite, la sauvegarde s'arrête. "
+                                f"Dernière erreur : {e}\nVérifiez la connexion Internet, "
+                                "OneDrive et l'espace libre, puis relancez.")
+                    fait += f.taille
+                self.suivi.progression(total, total, "")
+            except Interruption:
+                bilan.interrompu = True
+            except ErreurSauvegarde as e:
+                self._noter(f"\nARRÊT : {e}")
+                raise
+            finally:
+                empecher_veille(False)
+            bilan.non_liberes = self._non_liberes(min(60, self.attente_max))
+            self._noter("\n" + bilan.resume())
+        self._journal = None
+        return bilan
+
+    def _echec(self, bilan, rel, e):
+        if not os.path.exists(lp(self.repere)):
+            raise ErreurSauvegarde("Le disque de sauvegarde ne répond plus. A-t-il été débranché ?")
+        bilan.erreurs.append((rel, str(e)))
+        self._noter(f"ERREUR      {rel} : {e}")
+
+    # ------------------------------------------------------------- corbeille
+
+    def contenu_corbeille(self, jours=0):
+        """Sessions de la Corbeille vieilles d'au moins `jours` jours : [(nom, octets)]."""
+        self.verifier()
+        limite = datetime.now() - timedelta(days=jours)
+        sessions = []
+        if not os.path.isdir(lp(self.corbeille)):
+            return sessions
+        for nom in sorted(os.listdir(lp(self.corbeille))):
+            if not MOTIF_SESSION.match(nom):
+                continue
+            if jours and datetime.strptime(nom, FORMAT_SESSION) > limite:
+                continue
+            octets = 0
+            for dossier, _, fichiers in os.walk(lp(os.path.join(self.corbeille, nom))):
+                octets += sum(os.lstat(os.path.join(dossier, x)).st_size for x in fichiers)
+            sessions.append((nom, octets))
+        return sessions
+
+    def vider_corbeille(self, sessions):
+        """Supprime définitivement les sessions indiquées (et rien d'autre)."""
+        self.verifier()
+        for nom, _ in sessions:
+            if not MOTIF_SESSION.match(nom):
+                raise ErreurSauvegarde(f"Nom de session inattendu : {nom}")
+            shutil.rmtree(lp(os.path.join(self.corbeille, nom)))
+
+
+# ---------------------------------------------------------- ligne de commande
+
+class SuiviConsole(Suivi):
+    def __init__(self):
+        self.dernier = 0
+
+    def progression(self, fait, total, nom):
+        if total and time.monotonic() - self.dernier > 1:
+            self.dernier = time.monotonic()
+            print(f"{100 * fait / total:5.1f} %  {nom}", flush=True)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=f"sovDrive {VERSION} - CGExcel")
+    p.add_argument("source")
+    p.add_argument("destination")
+    p.add_argument("--reserve", type=float, default=20,
+                   help="Go à toujours laisser libres sur le PC (20 par défaut)")
+    p.add_argument("--simulation", action="store_true", help="analyse sans rien copier")
+    p.add_argument("--oui", action="store_true",
+                   help="ne pas demander confirmation (refusé si suppression massive)")
+    p.add_argument("--vider-corbeille", type=int, metavar="JOURS",
+                   help="vide la Corbeille des sessions d'au moins JOURS jours (0 = tout)")
+    a = p.parse_args(argv)
+    try:
+        s = Sauvegarde(a.source, a.destination, int(a.reserve * Go), SuiviConsole())
+        if a.vider_corbeille is not None:
+            sessions = s.contenu_corbeille(a.vider_corbeille)
+            print(f"{len(sessions)} session(s), {taille_lisible(sum(o for _, o in sessions))}")
+            if sessions and input("Supprimer définitivement ? (oui/non) ").strip().lower() == "oui":
+                s.vider_corbeille(sessions)
+                print("Corbeille vidée.")
+            return 0
+        plan = s.analyser()
+        print(plan.resume())
+        if a.simulation:
+            return 0
+        if plan.suppression_massive:
+            print("ATTENTION : beaucoup de fichiers ont disparu de la source.")
+        if plan.suppression_massive or not a.oui:
+            if input("Lancer la sauvegarde ? (oui/non) ").strip().lower() != "oui":
+                return 1
+        bilan = s.executer(plan)
+        print(bilan.resume())
+        return 2 if bilan.erreurs or bilan.interrompu else 0
+    except (ErreurSauvegarde, OSError) as e:
+        print(f"ERREUR : {e}", file=sys.stderr)
+        return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
