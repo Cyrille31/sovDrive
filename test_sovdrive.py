@@ -1,9 +1,10 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.3.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.3.1 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
 import ctypes
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -75,9 +76,9 @@ class TestSauvegarde(unittest.TestCase):
         self.ecrire("~$verrou.docx", "x")
         _, bilan = self.sauver()
         self.assertEqual((bilan.copies, bilan.erreurs), (1, []))
-        self.assertEqual(self.lire("Sauvegarde", "été", "a.txt"), "bonjour")
-        self.assertTrue(os.path.isdir(os.path.join(self.dst, "Sauvegarde", "vide")))
-        self.assertEqual(os.stat(os.path.join(self.dst, "Sauvegarde", "été", "a.txt")).st_mtime, 1e9)
+        self.assertEqual(self.lire("Documents", "été", "a.txt"), "bonjour")
+        self.assertTrue(os.path.isdir(os.path.join(self.dst, "Documents", "vide")))
+        self.assertEqual(os.stat(os.path.join(self.dst, "Documents", "été", "a.txt")).st_mtime, 1e9)
         plan, _ = self.sauver()
         self.assertTrue(plan.vide)
 
@@ -90,10 +91,10 @@ class TestSauvegarde(unittest.TestCase):
         os.rmdir(os.path.dirname(b))
         _, bilan = self.sauver()
         self.assertEqual(bilan.mis_en_corbeille, 2)
-        self.assertEqual(self.lire("Sauvegarde", "a.txt"), "version 2")
+        self.assertEqual(self.lire("Documents", "a.txt"), "version 2")
         self.assertEqual(self.lire("Corbeille", "2026-01-01_00h00m02", "a.txt"), "v1")
         self.assertEqual(self.lire("Corbeille", "2026-01-01_00h00m02", "d", "b.txt"), "b")
-        self.assertFalse(os.path.exists(os.path.join(self.dst, "Sauvegarde", "d")))
+        self.assertFalse(os.path.exists(os.path.join(self.dst, "Documents", "d")))
 
     def test_meme_taille_date_differente(self):
         p = self.ecrire("a.txt", "un")
@@ -101,7 +102,7 @@ class TestSauvegarde(unittest.TestCase):
         self.sauver()
         self.ecrire("a.txt", "de")
         self.sauver()
-        self.assertEqual(self.lire("Sauvegarde", "a.txt"), "de")
+        self.assertEqual(self.lire("Documents", "a.txt"), "de")
 
     def test_fichier_devient_dossier_et_inversement(self):
         p = self.ecrire("x", "fichier")
@@ -113,8 +114,8 @@ class TestSauvegarde(unittest.TestCase):
         self.ecrire("y", "fichier y")
         _, bilan = self.sauver()
         self.assertEqual(bilan.erreurs, [])
-        self.assertEqual(self.lire("Sauvegarde", "x", "dedans"), "ok")
-        self.assertEqual(self.lire("Sauvegarde", "y"), "fichier y")
+        self.assertEqual(self.lire("Documents", "x", "dedans"), "ok")
+        self.assertEqual(self.lire("Documents", "y"), "fichier y")
 
     def test_seuls_les_fichiers_en_ligne_sont_liberes(self):
         nuage = NuageSimule()
@@ -139,7 +140,7 @@ class TestSauvegarde(unittest.TestCase):
         os.remove(p)
         with self.assertRaises(m.ErreurSauvegarde):
             self.sauver()
-        self.assertEqual(self.lire("Sauvegarde", "a.txt"), "a")
+        self.assertEqual(self.lire("Documents", "a.txt"), "a")
 
     def test_dossier_illisible_ne_vaut_pas_suppression(self):
         self.ecrire("a.txt", "a")
@@ -155,7 +156,7 @@ class TestSauvegarde(unittest.TestCase):
             plan, bilan = self.sauver()
         self.assertEqual(plan.supprimes, [])
         self.assertEqual(len(bilan.erreurs), 1)
-        self.assertEqual(self.lire("Sauvegarde", "d", "b.txt"), "b")
+        self.assertEqual(self.lire("Documents", "d", "b.txt"), "b")
 
     def test_echec_de_copie_garde_l_ancienne_version(self):
         self.ecrire("a.txt", "v1")
@@ -164,7 +165,7 @@ class TestSauvegarde(unittest.TestCase):
         with mock.patch.object(m.os, "fsync", side_effect=OSError("panne")):
             _, bilan = self.sauver()
         self.assertEqual(len(bilan.erreurs), 1)
-        self.assertEqual(self.lire("Sauvegarde", "a.txt"), "v1")
+        self.assertEqual(self.lire("Documents", "a.txt"), "v1")
 
     def test_arret_puis_reprise(self):
         for i in range(5):
@@ -196,7 +197,7 @@ class TestSauvegarde(unittest.TestCase):
         _, bilan = self.sauver(suivi=suivi, arret=suivi.arret)
         self.assertIn("Préparation de la sauvegarde…", messages)
         self.assertTrue(bilan.interrompu)
-        self.assertFalse(os.path.exists(os.path.join(self.dst, "Sauvegarde", "d")))
+        self.assertFalse(os.path.exists(os.path.join(self.dst, "Documents", "d")))
         messages.clear()
         suivi.message = messages.append
         suivi.arret.clear()
@@ -237,9 +238,48 @@ class TestSauvegarde(unittest.TestCase):
         self.assertEqual(sessions, [("2026-01-01_00h00m02", 2)])
         s.vider_corbeille(sessions)
         self.assertEqual(os.listdir(os.path.join(self.dst, "Corbeille")), ["à garder"])
-        self.assertEqual(self.lire("Sauvegarde", "a.txt"), "version 2")
+        self.assertEqual(self.lire("Documents", "a.txt"), "version 2")
         with self.assertRaises(m.ErreurSauvegarde):
             s.vider_corbeille([("..", 0)])
+
+    def test_ancien_nom_de_copie(self):
+        """Avant la 0.3.1 : copie dans « Sauvegarde », nom absent du repère."""
+        self.ecrire("a.txt", "a")
+        self.sauver()
+        chemin = lambda *x: os.path.join(self.dst, *x)
+
+        def vieillir():
+            os.rename(chemin("Documents"), chemin("Sauvegarde"))
+            with open(chemin("_sovDrive", "destination.json"), "w", encoding="utf-8") as f:
+                json.dump({"source": self.src, "version": "0.3.0"}, f)
+        vieillir()
+        self.assertTrue(m.Sauvegarde(self.src, self.dst).analyser().vide)
+        self.assertTrue(os.path.isdir(chemin("Sauvegarde")))       # l'analyse ne change rien
+        _, bilan = self.sauver()
+        self.assertEqual((bilan.copies, self.lire("Documents", "a.txt")), (0, "a"))
+        self.assertFalse(os.path.exists(chemin("Sauvegarde")))
+        # Un dossier « Sauvegarde » créé ensuite par l'utilisateur est laissé tranquille
+        os.makedirs(chemin("Sauvegarde", "à moi"))
+        plan, _ = self.sauver()
+        self.assertTrue(plan.vide and os.path.isdir(chemin("Sauvegarde", "à moi")))
+        shutil.rmtree(chemin("Sauvegarde"))
+        # Renommage impossible, puis nom déjà pris : on continue avec l'ancien nom
+        vieillir()
+        self.ecrire("b.txt", "b")
+        with mock.patch.object(m.os, "rename", side_effect=PermissionError("ouvert")):
+            self.assertEqual(self.sauver()[1].copies, 1)
+        self.assertEqual(self.lire("Sauvegarde", "b.txt"), "b")
+        os.makedirs(chemin("Documents"))
+        plan, _ = self.sauver()
+        self.assertTrue(plan.vide)
+        self.assertEqual(os.listdir(chemin("Documents")), [])
+
+    def test_nom_de_la_copie(self):
+        nom = lambda source: os.path.basename(m.Sauvegarde(source, self.dst).miroir)
+        self.assertEqual(nom(self.src), "Documents")
+        self.assertEqual(nom(os.path.join(self.base, "corbeille")), "Sauvegarde")
+        self.assertEqual(nom(os.path.abspath(os.sep)), "Sauvegarde")
+        self.assertEqual(nom(tel.PREFIXE + "S23\\Interne\\Chat2Doc\\Anne-Flore"), "Anne-Flore")
 
     def test_attributs_onedrive(self):
         Infos = namedtuple("Infos", "st_file_attributes")
@@ -339,9 +379,9 @@ class TestTelephone(unittest.TestCase):
     def test_seules_les_nouveautes_sont_transferees(self):
         _, bilan = self.sauver()
         self.assertEqual((bilan.copies, bilan.erreurs), (4, []))
-        self.assertEqual(self.lire("Sauvegarde", "Famille", "Photos", "IMG-1.jpg"), b"photo")
+        self.assertEqual(self.lire("Chat2Doc", "Famille", "Photos", "IMG-1.jpg"), b"photo")
         self.assertEqual(os.stat(os.path.join(
-            self.dst, "Sauvegarde", "Famille", "2025 - Famille.docx")).st_mtime, 1e9)
+            self.dst, "Chat2Doc", "Famille", "2025 - Famille.docx")).st_mtime, 1e9)
         plan, _ = self.sauver()
         self.assertTrue(plan.vide)
         self.f[self.RACINE + "Famille/2026 - Famille.docx"] = (b"word 2026 bis", 1.1e9)
@@ -376,7 +416,7 @@ class TestTelephone(unittest.TestCase):
         self.f.clear()                              # stockage invisible : téléphone verrouillé
         with self.assertRaisesRegex(m.ErreurSauvegarde, "déverrouillé"):
             self.sauver()
-        self.assertEqual(self.lire("Sauvegarde", "Famille", "Photos", "IMG-1.jpg"), b"photo")
+        self.assertEqual(self.lire("Chat2Doc", "Famille", "Photos", "IMG-1.jpg"), b"photo")
 
     def test_illisible_ne_vaut_pas_suppression(self):
         self.sauver()

@@ -4,7 +4,7 @@
 
 Sauvegarde incrémentale d'un dossier, OneDrive ou non, ou d'un téléphone branché en USB, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
 
-Version 0.3.0 - CGExcel - Cyrille Gindre - © 2026
+Version 0.3.1 - CGExcel - Cyrille Gindre - © 2026
 
 ## Installation (Windows 10 ou 11)
 
@@ -37,7 +37,7 @@ OneDrive doit être démarré et connecté. Si Windows affiche une notification 
 ### Dossier d'un téléphone
 
 1. Brancher le téléphone en USB, le déverrouiller et choisir « Transfert de fichiers » sur son écran.
-2. Cliquer sur **Téléphone…**, descendre jusqu'au dossier voulu (par exemple `Documents\Chat2Doc`), puis **Choisir ce dossier**.
+2. Cliquer sur **Téléphone…**, descendre par double-clic jusqu'au dossier voulu (par exemple `Documents\Chat2Doc`), le sélectionner, puis **Choisir « … »**.
 3. Choisir une destination réservée à ce téléphone (par exemple `E:\sov Chat2Doc`), puis **Analyser** ou **Sauvegarder**.
 
 Seuls les fichiers nouveaux ou modifiés sont transférés. Rien n'est modifié ni effacé sur le téléphone. sovDrive retient la destination de chaque source : on repasse de l'une à l'autre avec la liste « Dossier à sauvegarder ».
@@ -46,11 +46,13 @@ Seuls les fichiers nouveaux ou modifiés sont transférés. Rien n'est modifié 
 
 | Dossier | Contenu |
 |---|---|
-| `Sauvegarde` | Copie de la source, lisible directement dans l'Explorateur |
+| Nom du dossier sauvegardé (ex. `OneDrive`) | Copie de la source, lisible directement dans l'Explorateur |
 | `Corbeille\<date_heure>` | Fichiers remplacés ou supprimés lors de cette session |
 | `_sovDrive` | Journaux et données techniques |
 
-**Vider la Corbeille…** supprime définitivement les sessions choisies. Pour restaurer un fichier, il suffit de le recopier depuis `Sauvegarde` ou `Corbeille`.
+**Vider la Corbeille…** supprime définitivement les sessions choisies. Pour restaurer un fichier, il suffit de le recopier depuis la copie ou depuis `Corbeille`.
+
+Avant la version 0.3.1, la copie s'appelait toujours `Sauvegarde`. Elle est renommée à la sauvegarde suivante, sans rien recopier.
 
 ## Fonctionnement
 

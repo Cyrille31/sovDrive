@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - moteur de sauvegarde
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.3.0
+#  Version : 0.3.1
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -11,7 +11,7 @@
 """Copie incrémentale d'un dossier (OneDrive ou non) vers un disque externe.
 
 Arborescence créée dans le dossier de destination :
-    Sauvegarde/                 copie conforme de la source
+    <nom de la source>/         copie conforme de la source
     Corbeille/<date_heure>/     fichiers remplacés ou supprimés, par session
     _sovDrive/                  repère, journaux, fichiers temporaires
 
@@ -36,7 +36,7 @@ from datetime import datetime, timedelta
 
 import sovdrive_telephone as tel
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 PHRASE_BAL = (
     "En échange, une seule chose vous est demandée, sur l'honneur : faire une "
     "bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser "
@@ -49,7 +49,7 @@ BLOC = 4 * 1024 * 1024
 TOLERANCE_DATE = 2.0            # secondes (précision des disques exFAT)
 ERREURS_DE_SUITE_MAX = 20
 
-DOSSIER_MIROIR = "Sauvegarde"
+DOSSIER_MIROIR = "Sauvegarde"    # nom d'avant la version 0.3.1, ou source sans nom (D:\)
 DOSSIER_CORBEILLE = "Corbeille"
 DOSSIER_TECHNIQUE = "_sovDrive"
 FORMAT_SESSION = "%Y-%m-%d_%Hh%Mm%S"
@@ -266,7 +266,13 @@ class Sauvegarde:
         self.nuage = nuage or Nuage()
         self.arret = arret or threading.Event()
         self.attente_max = attente_max
-        self.miroir = os.path.join(self.destination, DOSSIER_MIROIR)
+        # La copie porte le nom du dossier source
+        nom = self.telephone.chemin[-1] if self.telephone and self.telephone.chemin else (
+            os.path.basename(self.source))
+        if (not nom or tel.NOM_IMPOSSIBLE.search(nom)
+                or nom.lower() in (DOSSIER_CORBEILLE.lower(), DOSSIER_TECHNIQUE.lower())):
+            nom = DOSSIER_MIROIR
+        self.miroir_voulu = self.miroir = os.path.join(self.destination, nom)
         self.corbeille = os.path.join(self.destination, DOSSIER_CORBEILLE)
         self.technique = os.path.join(self.destination, DOSSIER_TECHNIQUE)
         self.repere = os.path.join(self.technique, "destination.json")
@@ -297,28 +303,61 @@ class Sauvegarde:
         if os.path.exists(lp(self.repere)):
             try:
                 with open(lp(self.repere), encoding="utf-8") as f:
-                    connue = json.load(f)["source"]
+                    repere = json.load(f)
+                connue = repere["source"]
             except (OSError, ValueError, KeyError) as e:
                 raise ErreurSauvegarde(f"Repère illisible : {self.repere} ({e})")
             if os.path.normcase(connue) != os.path.normcase(self.source):
                 raise ErreurSauvegarde(
                     "Cette destination contient déjà la sauvegarde d'un autre dossier :\n"
                     f"{connue}\nChoisissez un autre dossier de destination.")
+            self.miroir = self._miroir_existant(repere.get("miroir"))
         elif os.path.exists(lp(self.miroir)) or os.path.exists(lp(self.corbeille)):
             raise ErreurSauvegarde(
-                f"La destination contient déjà un dossier « {DOSSIER_MIROIR} » ou "
+                f"La destination contient déjà un dossier « {os.path.basename(self.miroir)} » ou "
                 f"« {DOSSIER_CORBEILLE} » que sovDrive n'a pas créé. "
                 "Choisissez un autre dossier de destination.")
 
+    def _miroir_existant(self, note):
+        """Dossier de la copie dans une destination déjà utilisée."""
+        if note:
+            return os.path.join(self.destination, os.path.basename(note))
+        ancien = os.path.join(self.destination, DOSSIER_MIROIR)
+        return ancien if os.path.isdir(lp(ancien)) else self.miroir_voulu
+
+    def _noter_repere(self):
+        os.makedirs(lp(self.technique), exist_ok=True)
+        with open(lp(self.repere + ".tmp"), "w", encoding="utf-8") as f:
+            json.dump({"source": self.source, "version": VERSION,
+                       "miroir": os.path.basename(self.miroir)}, f, ensure_ascii=False)
+        os.replace(lp(self.repere + ".tmp"), lp(self.repere))
+
+    def _renommer_ancien_miroir(self):
+        """Avant la version 0.3.1, la copie s'appelait toujours « Sauvegarde »."""
+        if self.miroir == self.miroir_voulu:
+            return True
+        if os.path.lexists(lp(self.miroir_voulu)):
+            return False                # nom déjà pris : on garde l'ancien
+        try:
+            os.rename(lp(self.miroir), lp(self.miroir_voulu))
+        except OSError:
+            return False                # dossier ouvert ailleurs : au prochain lancement
+        self.miroir = self.miroir_voulu
+        return True
+
     def _preparer_destination(self):
+        if not os.path.exists(lp(self.repere)):
+            self._noter_repere()
+        else:
+            with open(lp(self.repere), encoding="utf-8") as f:
+                note = json.load(f).get("miroir")
+            if not note and self._renommer_ancien_miroir():
+                self._noter_repere()
         for d in (self.miroir, self.corbeille, os.path.join(self.technique, "journaux")):
             os.makedirs(lp(d), exist_ok=True)
         temp = os.path.join(self.technique, "temp")
         shutil.rmtree(lp(temp), ignore_errors=True)
         os.makedirs(lp(temp), exist_ok=True)
-        if not os.path.exists(lp(self.repere)):
-            with open(lp(self.repere), "w", encoding="utf-8") as f:
-                json.dump({"source": self.source, "version": VERSION}, f, ensure_ascii=False)
 
     def _stop(self):
         if self.arret.is_set():

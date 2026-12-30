@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.3.1 - 2026-12-30
+
+- La copie porte le nom du dossier sauvegardé au lieu de « Sauvegarde ». Les sauvegardes existantes sont renommées, sans recopie.
+- Choix d'un dossier du téléphone : la ligne sélectionnée est prise en compte, et son nom figure sur le bouton.
+
 ## 0.3.0 - 2026-12-30
 
 - Sauvegarde d'un dossier de téléphone branché en USB (bouton « Téléphone… »), en lecture seule, avec transfert des seules nouveautés.

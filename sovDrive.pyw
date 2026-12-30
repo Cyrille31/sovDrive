@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - fenêtre principale (double-cliquer sur ce fichier)
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.3.0
+#  Version : 0.3.1
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -307,7 +307,8 @@ class DialogueTelephone(tk.Toplevel):
         cadre.pack(fill="both", expand=True)
         self.titre = ttk.Label(cadre)
         self.titre.pack(anchor="w")
-        self.liste = tk.Listbox(cadre, width=60, height=14)
+        self.liste = tk.Listbox(cadre, width=60, height=14, exportselection=False)
+        self.liste.bind("<<ListboxSelect>>", lambda _: self.actualiser())
         self.liste.bind("<Double-Button-1>", lambda _: self.entrer())
         self.liste.bind("<Return>", lambda _: self.entrer())
         self.liste.pack(fill="both", expand=True, pady=8)
@@ -335,8 +336,20 @@ class DialogueTelephone(tk.Toplevel):
         self.liste.insert("end", *noms)
         self.b_ouvrir["state"] = "normal" if noms else "disabled"
         self.b_remonter["state"] = "normal" if chemin else "disabled"
+        self.actualiser()
+
+    def vise(self):
+        """Dossier de la ligne sélectionnée, à défaut le dossier affiché."""
+        return self.chemin + [self.liste.get(i) for i in self.liste.curselection()]
+
+    def actualiser(self):
+        vise = self.vise()
         # Pas le téléphone ni un stockage entier : au moins un dossier
-        self.b_choisir["state"] = "normal" if len(chemin) > 2 else "disabled"
+        possible = len(vise) > 2
+        nom = vise[-1] if possible else ""
+        nom = nom if len(nom) <= 30 else nom[:29] + "…"
+        self.b_choisir["text"] = f"Choisir « {nom} »" if possible else "Choisir ce dossier"
+        self.b_choisir["state"] = "normal" if possible else "disabled"
 
     def _aller(self, chemin):
         if not self.parent.occupe:
@@ -355,7 +368,7 @@ class DialogueTelephone(tk.Toplevel):
 
     def choisir(self):
         if not self.parent.occupe:
-            self.parent.choisir_source(telephone.PREFIXE + "\\".join(self.chemin))
+            self.parent.choisir_source(telephone.PREFIXE + "\\".join(self.vise()))
             self.destroy()
 
 
