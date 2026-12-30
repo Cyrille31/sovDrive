@@ -4,7 +4,7 @@
 
 Sauvegarde incrémentale d'un dossier, OneDrive ou non, ou d'un téléphone branché en USB, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
 
-Version 0.8.0 - CGExcel - Cyrille Gindre - © 2026
+Version 0.8.1 - CGExcel - Cyrille Gindre - © 2026
 
 ## Installation (Windows 10 ou 11)
 

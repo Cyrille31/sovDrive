@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - moteur de sauvegarde
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.8.0
+#  Version : 0.8.1
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -37,7 +37,7 @@ from datetime import datetime, timedelta
 
 import sovdrive_telephone as tel
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 PHRASE_BAL = (
     "En échange, une seule chose vous est demandée, sur l'honneur : faire une "
     "bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser "
@@ -49,6 +49,7 @@ Go = 1024 ** 3
 BLOC = 4 * 1024 * 1024
 TOLERANCE_DATE = 2.0            # secondes (précision des disques exFAT)
 ERREURS_DE_SUITE_MAX = 20
+ATTENTE_EFFACEMENT = 10          # secondes laissées à OneDrive pour lâcher un dossier
 
 DOSSIER_MIROIR = "Sauvegarde"    # nom d'avant la version 0.3.1, ou source sans nom (D:\)
 DOSSIER_CORBEILLE = "Corbeille"
@@ -102,6 +103,43 @@ def taille_lisible(n):
             return f"{n:.0f} {unite}" if unite == "octets" else f"{n:.1f} {unite}".replace(".", ",")
         n /= 1024
     return f"{n:.2f} To".replace(".", ",")
+
+
+def retirer_dossier(chemin):
+    """Supprime un dossier vide, même marqué « lecture seule » comme le fait OneDrive."""
+    try:
+        os.rmdir(chemin)
+    except PermissionError:
+        os.chmod(chemin, stat.S_IRWXU)
+        os.rmdir(chemin)
+
+
+def effacer_arborescence(chemin):
+    """Supprime définitivement un dossier et son contenu, en insistant si OneDrive ou
+    l'antivirus retient un élément. Un reste de dossiers vides n'est pas une erreur."""
+    limite = time.monotonic() + ATTENTE_EFFACEMENT
+
+    def insister(fonction, element, erreur):
+        erreur = erreur if isinstance(erreur, BaseException) else erreur[1]
+        if fonction not in (os.unlink, os.remove, os.rmdir):
+            raise erreur
+        while True:
+            try:
+                os.chmod(element, stat.S_IRWXU)
+                fonction(element)
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                if time.monotonic() > limite:
+                    raise
+                time.sleep(0.3)
+    try:
+        shutil.rmtree(chemin, **{
+            "onexc" if sys.version_info >= (3, 12) else "onerror": insister})
+    except OSError:
+        if any(fichiers for _, _, fichiers in os.walk(chemin)):
+            raise
 
 
 def est_ignore(nom):
@@ -736,7 +774,7 @@ class Sauvegarde:
                         self._echec(bilan, f.rel, e)
                 for rel in plan.dossiers_a_retirer:
                     try:
-                        os.rmdir(lp(os.path.join(self.miroir, rel)))
+                        retirer_dossier(lp(os.path.join(self.miroir, rel)))
                     except OSError:
                         pass            # dossier non vide : on le garde
                 nb = len(plan.dossiers_a_creer)
@@ -809,19 +847,38 @@ class Sauvegarde:
                 continue
             if jours and datetime.strptime(nom[:LONGUEUR_DATE], FORMAT_SESSION) > limite:
                 continue
-            octets = 0
+            octets, nb = 0, 0
             for dossier, _, fichiers in os.walk(lp(os.path.join(self.corbeille, nom))):
                 octets += sum(os.lstat(os.path.join(dossier, x)).st_size for x in fichiers)
+                nb += len(fichiers)
+            if not nb:                  # reste vide d'un effacement précédent
+                for dossier, _, _ in os.walk(lp(os.path.join(self.corbeille, nom)), topdown=False):
+                    try:
+                        retirer_dossier(dossier)
+                    except OSError:
+                        pass
+                continue
             sessions.append((nom, octets))
         return sessions
 
     def vider_corbeille(self, sessions):
         """Supprime définitivement les sessions indiquées (et rien d'autre)."""
         self.verifier(source_utile=False)
+        echecs = []
         for nom, _ in sessions:
             if not MOTIF_SESSION.match(nom):
                 raise ErreurSauvegarde(f"Nom de session inattendu : {nom}")
-            shutil.rmtree(lp(os.path.join(self.corbeille, nom)))
+            try:
+                effacer_arborescence(lp(os.path.join(self.corbeille, nom)))
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                echecs.append(f"- {nom} : {e.strerror or e}")
+        if echecs:
+            raise ErreurSauvegarde(
+                "Une partie de la Corbeille n'a pas pu être effacée, sans doute parce qu'un "
+                "fichier est ouvert ou en cours de synchronisation. Réessayez dans un moment.\n"
+                + "\n".join(echecs[:10]))
 
 
 # ------------------------------------------------- plusieurs dossiers à la suite

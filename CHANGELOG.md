@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.8.1 - 2026-12-30
+
+- Vider la Corbeille dans un dossier OneDrive n'affiche plus « Accès refusé » alors que les fichiers sont effacés.
+
 ## 0.8.0 - 2026-12-30
 
 - Un dossier déjà présent dans la destination, sans venir de sovDrive, n'est plus refusé : sovDrive montre ce qui changerait et demande s'il faut en faire la copie miroir.

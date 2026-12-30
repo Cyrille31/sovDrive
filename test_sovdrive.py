@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.8.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.8.1 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
 import ctypes
@@ -445,6 +445,53 @@ class TestSauvegarde(unittest.TestCase):
         self.assertEqual(nom(os.path.join(self.base, "corbeille")), "Sauvegarde")
         self.assertEqual(nom(os.path.abspath(os.sep)), "Sauvegarde")
         self.assertEqual(nom(tel.PREFIXE + "S23\\Interne\\Chat2Doc\\Anne-Flore"), "Anne-Flore")
+
+    def _corbeille_remplie(self):
+        self.ecrire(os.path.join("d", "a.txt"), "v1")
+        self.sauver()
+        self.ecrire(os.path.join("d", "a.txt"), "version 2")
+        self.sauver()
+        s = m.Sauvegarde(self.src, self.dst)
+        return s, s.contenu_corbeille(), os.path.join(s.corbeille, "2026-01-01_00h00m02")
+
+    def test_corbeille_en_lecture_seule(self):
+        """OneDrive marque ses dossiers « lecture seule » : Windows refuse alors de les ôter."""
+        s, sessions, dossier = self._corbeille_remplie()
+        for x in (os.path.join(dossier, "d", "a.txt"), os.path.join(dossier, "d"), dossier):
+            if os.name == "nt":
+                subprocess.run(["attrib", "+R", x], check=True)
+        if os.name == "nt":
+            with self.assertRaises(PermissionError):
+                os.rmdir(os.path.join(dossier, "d"))
+        s.vider_corbeille(sessions)
+        self.assertFalse(os.path.exists(dossier))
+
+    def test_corbeille_retenue_un_instant(self):
+        s, sessions, dossier = self._corbeille_remplie()
+        vrai, refus = os.rmdir, [3]
+
+        def rmdir(chemin, **k):
+            if refus[0]:
+                refus[0] -= 1
+                raise PermissionError(13, "Accès refusé")
+            return vrai(chemin, **k)
+        with mock.patch.object(m.os, "rmdir", rmdir), mock.patch.object(m.time, "sleep"):
+            s.vider_corbeille(sessions)
+        self.assertFalse(os.path.exists(dossier))
+
+    def test_corbeille_retenue_longtemps(self):
+        refuser = mock.Mock(side_effect=PermissionError(13, "Accès refusé"))
+        s, sessions, dossier = self._corbeille_remplie()
+        with mock.patch.object(m, "ATTENTE_EFFACEMENT", 0):
+            with mock.patch.object(m.os, "unlink", refuser):        # fichier retenu : erreur
+                with self.assertRaisesRegex(m.ErreurSauvegarde, "Réessayez"):
+                    s.vider_corbeille(sessions)
+            self.assertEqual(s.contenu_corbeille(), sessions)
+            with mock.patch.object(m.os, "rmdir", refuser):         # dossiers vides : sans gravité
+                s.vider_corbeille(sessions)
+        self.assertTrue(os.path.isdir(dossier))
+        self.assertEqual(s.contenu_corbeille(), [])
+        self.assertFalse(os.path.exists(dossier))                   # reste ôté au passage
 
     def test_attributs_onedrive(self):
         Infos = namedtuple("Infos", "st_file_attributes")
