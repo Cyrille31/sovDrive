@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - fenêtre principale (double-cliquer sur ce fichier)
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.7.0
+#  Version : 0.8.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -316,12 +316,15 @@ class Fenetre(tk.Tk):
             messagebox.showinfo("sovDrive", "La sauvegarde est déjà à jour.")
             return
         question = plan.resume() + "\n\nLancer la sauvegarde ?"
+        if plan.adoptes:
+            question = moteur.question_adoption(plan.adoptes) + "\n\n" + plan.resume()
         if plan.suppression_massive:
-            question = ("ATTENTION : beaucoup de fichiers ont disparu de la source. "
+            question = ("ATTENTION : beaucoup de fichiers de la copie sont absents de la source. "
                         "Est-ce normal ?\n\n" + question)
-        if messagebox.askyesno("sovDrive", question,
-                               icon="warning" if plan.suppression_massive else "question",
-                               default="no" if plan.suppression_massive else "yes"):
+        prudence = plan.suppression_massive or plan.adoptes
+        if messagebox.askyesno("sovDrive", question, icon="warning" if prudence else "question",
+                               default="no" if prudence else "yes"):
+            plan.accorder()
             self._lancer(lambda: s.executer(plan), self._apres_copie)
 
     def _apres_copie(self, bilan):

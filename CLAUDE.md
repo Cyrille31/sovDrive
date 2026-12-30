@@ -18,6 +18,7 @@ Outil Windows de sauvegarde incrémentale d'un dossier OneDrive vers un disque e
 - L'analyse ne doit ouvrir aucun fichier de la source : cela déclencherait son téléchargement.
 - Rien ne disparaît de la copie (dossier au nom de la source, `Sauvegarde` avant la 0.3.1) sans passer par `_sovDrive/Corbeille` (`Corbeille` avant la 0.6.0). L'ancienne version n'est déplacée qu'une fois la nouvelle copiée et vérifiée.
 - Plusieurs sources partagent une destination : une sauvegarde ne touche qu'à sa copie, désignée par son repère `_sovDrive/sources/<nom>.json` (`destination.json` avant la 0.5.0).
+- Un dossier déjà présent que sovDrive n'a pas créé ne devient une copie qu'avec l'accord explicite de l'utilisateur (`plan.accord`), même avec `--oui`.
 - Un élément illisible de la source n'est pas un élément supprimé.
 - Seule l'action explicite « Vider la Corbeille » efface définitivement, après confirmation.
 - Tout chemin passé au système de fichiers passe par `lp()` (chemins de plus de 260 caractères).
@@ -26,7 +27,9 @@ Outil Windows de sauvegarde incrémentale d'un dossier OneDrive vers un disque e
 
 Les tests simulent OneDrive. Restent à vérifier en réel : détection des fichiers en ligne, libération par `SetFileAttributesW`, chemins longs, mise en veille, sauvegarde complète avec `sovDrive.exe`.
 
-Validé en réel (30/12/2026) : lecture et sauvegarde d'un dossier du Galaxy S23.
+Validé en réel (30/12/2026) : lecture et sauvegarde d'un dossier du Galaxy S23, son ouverture dans l'Explorateur.
+
+Le téléphone reste en lecture seule (décision du 30/12/2026) : pas de téléphone comme destination.
 
 ## Pistes
 

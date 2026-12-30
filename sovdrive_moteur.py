@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - moteur de sauvegarde
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.7.0
+#  Version : 0.8.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -37,7 +37,7 @@ from datetime import datetime, timedelta
 
 import sovdrive_telephone as tel
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 PHRASE_BAL = (
     "En échange, une seule chose vous est demandée, sur l'honneur : faire une "
     "bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser "
@@ -190,6 +190,15 @@ class Plan:
     nb_miroir: int
     nb_source: int
     copie: str = ""             # dossier qui reçoit la copie
+    adoption: bool = False      # ce dossier existait déjà, sans venir de sovDrive
+    accord: bool = False        # l'utilisateur accepte d'en faire la copie miroir
+
+    def accorder(self):
+        self.accord = True
+
+    @property
+    def adoptes(self):
+        return [os.path.basename(self.copie)] if self.adoption else []
 
     @property
     def a_copier(self):
@@ -210,14 +219,14 @@ class Plan:
     @property
     def vide(self):
         return not (self.a_copier or self.supprimes or self.dossiers_a_creer
-                    or self.dossiers_a_retirer)
+                    or self.dossiers_a_retirer or self.adoption)
 
     def resume(self):
         lignes = [
             f"Fichiers dans la source : {self.nb_source}",
             f"Nouveaux : {len(self.nouveaux)}",
             f"Modifiés : {len(self.modifies)}",
-            f"Supprimés de la source (iront dans la Corbeille) : {len(self.supprimes)}",
+            f"{'Absents' if self.adoption else 'Supprimés'} de la source (iront dans la Corbeille) : {len(self.supprimes)}",
             f"Volume à copier : {taille_lisible(self.octets)}, dont "
             f"{taille_lisible(self.octets_en_ligne)} à télécharger depuis OneDrive",
         ]
@@ -226,6 +235,8 @@ class Plan:
         if self.liens:
             lignes.append(f"Raccourcis système non suivis : {len(self.liens)}")
         lignes.append(f"Copie dans : {self.copie}")
+        if self.adoption:
+            lignes.append("Ce dossier existait déjà, sans venir de sovDrive.")
         return "\n".join(lignes)
 
 
@@ -307,6 +318,7 @@ class Sauvegarde:
                                    or est_dans(self.source, self.destination)):
             raise ErreurSauvegarde(
                 "La source et la destination ne doivent pas être l'une dans l'autre.")
+        self.a_adopter = False
         reperes = self._lire_reperes()
         self.deja_utilisee = bool(reperes)
         for fichier, repere in reperes:
@@ -358,7 +370,10 @@ class Sauvegarde:
             n += 1
             nom = f"{base} ({n})"
         miroir = os.path.join(self.destination, nom)
-        if os.path.lexists(lp(miroir)):
+        if os.path.isdir(lp(miroir)) and not os.path.islink(lp(miroir)):
+            # Utilisable seulement avec l'accord de l'utilisateur, sauf s'il est vide
+            self.a_adopter = bool(os.listdir(lp(miroir)))
+        elif os.path.lexists(lp(miroir)):
             raise ErreurSauvegarde(
                 f"La destination contient déjà « {nom} », que sovDrive "
                 "n'a pas créé. Choisissez un autre dossier de destination.")
@@ -545,7 +560,7 @@ class Sauvegarde:
         return Plan(
             session=(datetime.now().strftime(FORMAT_SESSION) + " - "
                      + os.path.basename(self.miroir)[:100].rstrip(". ")),
-            copie=self.miroir,
+            copie=self.miroir, adoption=self.a_adopter,
             nouveaux=sorted(nouveaux, key=ordre),
             modifies=sorted(modifies, key=ordre),
             supprimes=sorted(supprimes, key=ordre),
@@ -692,6 +707,10 @@ class Sauvegarde:
 
     def _executer(self, plan):
         self.verifier()
+        if self.a_adopter and not plan.accord:
+            raise ErreurSauvegarde(
+                f"Le dossier « {os.path.basename(self.miroir)} » existe déjà dans la destination, "
+                "sans venir de sovDrive. Rien n'a été modifié.")
         self._preparer_destination()
         bilan = Bilan(journal=os.path.join(
             self.technique, "journaux", plan.session + ".txt"))
@@ -836,6 +855,18 @@ class SuiviLot(Suivi):
         self.suivi.progression(self.fait + fait, self.total, os.path.join(self.nom, nom))
 
 
+def question_adoption(noms):
+    if len(noms) == 1:
+        debut = (f"Le dossier « {noms[0]} » existe déjà dans la destination, sans venir de "
+                 "sovDrive.\nVoulez-vous en faire la copie miroir de la source ?")
+    else:
+        liste = ", ".join(noms[:10]) + ("…" if len(noms) > 10 else "")
+        debut = (f"{len(noms)} dossiers existent déjà dans la destination, sans venir de "
+                 f"sovDrive : {liste}.\nVoulez-vous en faire les copies miroir de leurs sources ?")
+    return debut + ("\n\nLes fichiers identiques seront gardés sans être recopiés. Ceux qui sont "
+                    "différents ou absents de la source iront dans la Corbeille de sovDrive.")
+
+
 class PlanLot:
     LIGNES_MAX = 15                 # pour que la question tienne à l'écran
 
@@ -845,6 +876,11 @@ class PlanLot:
         self.illisibles = [x for p in plans for x in p.illisibles]
         self.suppression_massive = any(p.suppression_massive for p in plans)
         self.octets = sum(p.octets for p in plans)
+        self.adoptes = [nom for p in plans for nom in p.adoptes]
+
+    def accorder(self):
+        for p in self.plans:
+            p.accorder()
 
     def resume(self):
         if len(self.plans) == 1:
@@ -853,7 +889,8 @@ class PlanLot:
                   f"{taille_lisible(sum(p.octets_en_ligne for p in self.plans))} à télécharger "
                   "depuis OneDrive", ""]
         # Les dossiers à signaler d'abord, puis ceux qui changent
-        plans = sorted(self.plans, key=lambda p: (not p.suppression_massive, not p.illisibles, p.vide))
+        plans = sorted(self.plans, key=lambda p: (
+            not p.suppression_massive, not p.adoption, not p.illisibles, p.vide))
         for p in plans[:self.LIGNES_MAX]:
             nom = os.path.basename(p.copie)
             if p.vide and not p.illisibles:
@@ -861,10 +898,12 @@ class PlanLot:
                 continue
             details = [f"{len(liste)} {mot if len(liste) == 1 else pluriel}" for liste, mot, pluriel in (
                 (p.nouveaux, "nouveau", "nouveaux"), (p.modifies, "modifié", "modifiés"),
-                (p.supprimes, "supprimé", "supprimés"),
+                (p.supprimes, *(("absent de la source", "absents de la source") if p.adoption
+                               else ("supprimé", "supprimés"))),
                 (p.illisibles, "illisible", "illisibles")) if liste]
-            lignes.append(f"- {nom} : {', '.join(details) or 'dossiers à ajuster'} "
+            lignes.append(f"- {nom} : {', '.join(details) or 'aucun fichier à changer'} "
                           f"({taille_lisible(p.octets)})"
+                          + (" - DOSSIER DÉJÀ PRÉSENT" if p.adoption else "")
                           + (" - BEAUCOUP DE SUPPRESSIONS" if p.suppression_massive else ""))
         if len(plans) > self.LIGNES_MAX:
             lignes.append(f"- et {len(plans) - self.LIGNES_MAX} autres dossiers")
@@ -939,7 +978,7 @@ def main(argv=None):
                    help="Go à toujours laisser libres sur le PC (20 par défaut)")
     p.add_argument("--simulation", action="store_true", help="analyse sans rien copier")
     p.add_argument("--oui", action="store_true",
-                   help="ne pas demander confirmation (refusé si suppression massive)")
+                   help="ne pas demander confirmation (sauf suppression massive ou dossier déjà présent)")
     p.add_argument("--vider-corbeille", type=int, metavar="JOURS",
                    help="vide la Corbeille des sessions d'au moins JOURS jours (0 = tout)")
     a = p.parse_args(argv)
@@ -957,10 +996,13 @@ def main(argv=None):
         if a.simulation:
             return 0
         if plan.suppression_massive:
-            print("ATTENTION : beaucoup de fichiers ont disparu de la source.")
-        if plan.suppression_massive or not a.oui:
+            print("ATTENTION : beaucoup de fichiers sont absents de la source.")
+        if plan.adoptes:
+            print(question_adoption(plan.adoptes))
+        if plan.suppression_massive or plan.adoptes or not a.oui:
             if input("Lancer la sauvegarde ? (oui/non) ").strip().lower() != "oui":
                 return 1
+        plan.accorder()
         bilan = s.executer(plan)
         print(bilan.resume())
         return 2 if bilan.erreurs or bilan.interrompu else 0

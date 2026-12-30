@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.8.0 - 2026-12-30
+
+- Un dossier déjà présent dans la destination, sans venir de sovDrive, n'est plus refusé : sovDrive montre ce qui changerait et demande s'il faut en faire la copie miroir.
+
 ## 0.7.0 - 2026-12-30
 
 - Plusieurs dossiers voisins du téléphone peuvent être choisis ensemble (Ctrl + clic, Maj + clic) et sauvegardés à la suite.

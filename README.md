@@ -4,7 +4,7 @@
 
 Sauvegarde incrémentale d'un dossier, OneDrive ou non, ou d'un téléphone branché en USB, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
 
-Version 0.7.0 - CGExcel - Cyrille Gindre - © 2026
+Version 0.8.0 - CGExcel - Cyrille Gindre - © 2026
 
 ## Installation (Windows 10 ou 11)
 
@@ -73,7 +73,7 @@ Avant la version 0.3.1, la copie s'appelait toujours `Sauvegarde`. Elle est reno
 - Un dossier source illisible n'est pas pris pour un dossier supprimé.
 - Une source vide est refusée, et une disparition massive de fichiers demande une confirmation renforcée.
 - Plusieurs sources peuvent partager une destination : chacune a son dossier, et sauvegarder l'une ne touche pas aux autres. Deux sources de même nom donnent « Nom » et « Nom (2) ».
-- Un dossier que sovDrive n'a pas créé n'est jamais utilisé comme copie.
+- Si la destination contient déjà un dossier du même nom que sovDrive n'a pas créé, il demande s'il faut en faire la copie miroir. Les fichiers identiques (taille et date) sont gardés sans recopie ; les autres passent par la Corbeille. Sans accord, rien n'est modifié.
 
 ## Limites
 

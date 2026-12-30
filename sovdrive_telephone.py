@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - lecture d'un téléphone branché en USB
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.7.0
+#  Version : 0.8.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser

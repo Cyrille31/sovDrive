@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.7.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.8.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
 import ctypes
@@ -213,9 +213,55 @@ class TestSauvegarde(unittest.TestCase):
         os.makedirs(dedans)
         with self.assertRaises(m.ErreurSauvegarde):
             m.Sauvegarde(self.src, dedans).analyser()
-        os.makedirs(os.path.join(self.dst, "Documents"))        # pas créé par sovDrive
+        with open(os.path.join(self.dst, "Documents"), "w"):    # un fichier, pas un dossier
+            pass
         with self.assertRaisesRegex(m.ErreurSauvegarde, "n'a pas créé"):
             self.sauver()
+
+    def test_dossier_deja_present(self):
+        present = os.path.join(self.dst, "Documents")
+        for nom, texte, date in (("pareil.txt", "p", 1e9), ("change.txt", "source", 1e9),
+                                 ("neuf.txt", "n", 1e9)):
+            os.utime(self.ecrire(nom, texte), (date, date))
+        os.makedirs(present)
+        for nom, texte in (("pareil.txt", "p"), ("change.txt", "vieux"), ("a moi.txt", "moi")):
+            with open(os.path.join(present, nom), "w") as f:
+                f.write(texte)
+            os.utime(os.path.join(present, nom), (1e9, 1e9))
+        # Sans accord : rien ne change, rien n'est créé
+        with self.assertRaisesRegex(m.ErreurSauvegarde, "existe déjà"):
+            self.sauver()
+        self.assertEqual(os.listdir(self.dst), ["Documents"])
+        self.assertEqual(self.lire("Documents", "change.txt"), "vieux")
+        # Avec accord : l'identique est gardé, le reste passe par la Corbeille
+        s = m.Lot(self.src, self.dst, 0)
+        plan = s.analyser()
+        self.assertEqual(plan.adoptes, ["Documents"])
+        self.assertFalse(plan.vide)
+        plan.accorder()
+        bilan = s.executer(plan)
+        self.assertEqual((bilan.copies, bilan.mis_en_corbeille), (2, 2))
+        self.assertEqual(sorted(os.listdir(present)), ["change.txt", "neuf.txt", "pareil.txt"])
+        corbeille = os.path.join("_sovDrive", "Corbeille", plan.plans[0].session)
+        self.assertEqual(self.lire(corbeille, "a moi.txt"), "moi")
+        self.assertEqual(self.lire(corbeille, "change.txt"), "vieux")
+        # Ensuite, c'est une copie comme une autre
+        plan, _ = self.sauver()
+        self.assertTrue(plan.vide and not plan.adoption)
+
+    def test_dossier_identique_ou_vide_deja_present(self):
+        os.utime(self.ecrire("a.txt", "a"), (1e9, 1e9))
+        shutil.copytree(self.src, os.path.join(self.dst, "Documents"))
+        s = m.Lot(self.src, self.dst, 0)
+        plan = s.analyser()
+        self.assertFalse(plan.vide)         # il reste à demander l'accord
+        plan.accorder()
+        self.assertEqual(s.executer(plan).copies, 0)
+        self.assertTrue(self.sauver()[0].vide)
+        self.src = os.path.join(self.base, "Photos")
+        self.ecrire("b.txt", "b")
+        os.makedirs(os.path.join(self.dst, "Photos"))
+        self.assertEqual(self.sauver()[1].copies, 1)        # dossier vide : rien à demander
 
     def test_plusieurs_sources_dans_une_destination(self):
         self.ecrire("a.txt", "a")
@@ -247,10 +293,10 @@ class TestSauvegarde(unittest.TestCase):
         self.assertEqual(s.contenu_corbeille(jours=1), [])
         s.vider_corbeille(sessions)
         self.assertEqual(os.listdir(os.path.join(self.dst, "_sovDrive", "Corbeille")), [])
-        # Un dossier étranger portant le nom voulu est refusé
+        # Un dossier étranger portant le nom voulu demande un accord
         self.src = os.path.join(self.base, "Musique")
         self.ecrire("c.txt", "c")
-        os.makedirs(os.path.join(self.dst, "Musique"))
+        os.makedirs(os.path.join(self.dst, "Musique", "à moi"))
         with self.assertRaisesRegex(m.ErreurSauvegarde, "Musique"):
             self.sauver()
 
