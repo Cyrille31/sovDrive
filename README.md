@@ -4,7 +4,7 @@
 
 Sauvegarde incrémentale d'un dossier, OneDrive ou non, ou d'un téléphone branché en USB, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
 
-Version 0.4.0 - CGExcel - Cyrille Gindre - © 2026
+Version 0.5.0 - CGExcel - Cyrille Gindre - © 2026
 
 ## Installation (Windows 10 ou 11)
 
@@ -38,7 +38,7 @@ OneDrive doit être démarré et connecté. Si Windows affiche une notification 
 
 1. Brancher le téléphone en USB, le déverrouiller et choisir « Transfert de fichiers » sur son écran.
 2. Cliquer sur **Téléphone…**, déplier l'arborescence jusqu'au dossier voulu (par exemple `Documents\Chat2Doc`), le sélectionner, puis **Choisir « … »**. La fois suivante, l'arborescence s'ouvre sur ce dossier.
-3. Choisir une destination réservée à ce téléphone (par exemple `E:\sov Chat2Doc`), puis **Analyser** ou **Sauvegarder**.
+3. Choisir la destination, qui peut être la même que pour OneDrive, puis **Analyser** ou **Sauvegarder**.
 
 Seuls les fichiers nouveaux ou modifiés sont transférés. Rien n'est modifié ni effacé sur le téléphone. sovDrive retient la destination de chaque source : on repasse de l'une à l'autre avec la liste « Dossier à sauvegarder ».
 
@@ -47,8 +47,8 @@ Seuls les fichiers nouveaux ou modifiés sont transférés. Rien n'est modifié 
 | Dossier | Contenu |
 |---|---|
 | Nom du dossier sauvegardé (ex. `OneDrive`) | Copie de la source, lisible directement dans l'Explorateur |
-| `Corbeille\<date_heure>` | Fichiers remplacés ou supprimés lors de cette session |
-| `_sovDrive` | Journaux et données techniques |
+| `Corbeille\<date_heure> - <nom>` | Fichiers remplacés ou supprimés lors de cette session, pour cette source |
+| `_sovDrive` | Journaux (`journaux\<date_heure> - <nom>.txt`) et données techniques |
 
 **Vider la Corbeille…** supprime définitivement les sessions choisies. Pour restaurer un fichier, il suffit de le recopier depuis la copie ou depuis `Corbeille`.
 
@@ -66,7 +66,8 @@ Avant la version 0.3.1, la copie s'appelait toujours `Sauvegarde`. Elle est reno
 - La source n'est jamais modifiée ni supprimée.
 - Un dossier source illisible n'est pas pris pour un dossier supprimé.
 - Une source vide est refusée, et une disparition massive de fichiers demande une confirmation renforcée.
-- Une destination ne peut servir qu'à un seul dossier source.
+- Plusieurs sources peuvent partager une destination : chacune a son dossier, et sauvegarder l'une ne touche pas aux autres. Deux sources de même nom donnent « Nom » et « Nom (2) ».
+- Un dossier que sovDrive n'a pas créé n'est jamais utilisé comme copie.
 
 ## Limites
 

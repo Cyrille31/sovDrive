@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.4.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.5.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
 import ctypes
@@ -212,11 +212,62 @@ class TestSauvegarde(unittest.TestCase):
         os.makedirs(dedans)
         with self.assertRaises(m.ErreurSauvegarde):
             m.Sauvegarde(self.src, dedans).analyser()
+        os.makedirs(os.path.join(self.dst, "Documents"))        # pas créé par sovDrive
+        with self.assertRaisesRegex(m.ErreurSauvegarde, "n'a pas créé"):
+            self.sauver()
+
+    def test_plusieurs_sources_dans_une_destination(self):
+        self.ecrire("a.txt", "a")
         self.sauver()
-        autre = os.path.join(self.base, "Autre")
-        os.makedirs(autre)
-        with self.assertRaises(m.ErreurSauvegarde):
-            m.Sauvegarde(autre, self.dst).analyser()
+        premiere = self.src
+        # Une source d'un autre nom, puis une source du même nom
+        for dossier, copie in ((("Photos",), "Photos"), (("x", "Documents"), "Documents (2)")):
+            self.src = os.path.join(self.base, *dossier)
+            self.ecrire("b.txt", "v1")
+            plan, bilan = self.sauver()
+            self.assertEqual((bilan.copies, plan.supprimes), (1, []))
+            self.assertIn(os.path.join(self.dst, copie), plan.resume())
+            self.ecrire("b.txt", "version 2")
+            s = m.Sauvegarde(self.src, self.dst)
+            plan = s.analyser()
+            self.assertTrue(plan.session.endswith(" - " + copie))
+            bilan = s.executer(plan)
+            self.assertEqual(self.lire(copie, "b.txt"), "version 2")
+            self.assertEqual(self.lire("Corbeille", plan.session, "b.txt"), "v1")
+            self.assertIn(self.src, self.lire("_sovDrive", "journaux", plan.session + ".txt"))
+        self.assertEqual(self.lire("Documents", "a.txt"), "a")
+        self.src = premiere
+        self.assertTrue(self.sauver()[0].vide)
+        # La Corbeille est commune, avec une session par source
+        s = m.Sauvegarde(self.src, self.dst)
+        sessions = s.contenu_corbeille()
+        self.assertEqual([n[m.LONGUEUR_DATE:] for n, _ in sorted(sessions, key=lambda x: x[0][19:])],
+                         [" - Documents (2)", " - Photos"])
+        self.assertEqual(s.contenu_corbeille(jours=1), [])
+        s.vider_corbeille(sessions)
+        self.assertEqual(os.listdir(os.path.join(self.dst, "Corbeille")), [])
+        # Un dossier étranger portant le nom voulu est refusé
+        self.src = os.path.join(self.base, "Musique")
+        self.ecrire("c.txt", "c")
+        os.makedirs(os.path.join(self.dst, "Musique"))
+        with self.assertRaisesRegex(m.ErreurSauvegarde, "Musique"):
+            self.sauver()
+
+    def test_ajout_a_une_destination_d_avant_la_0_5_0(self):
+        self.ecrire("a.txt", "a")
+        self.sauver()
+        technique = os.path.join(self.dst, "_sovDrive")
+        ancien = os.path.join(technique, "destination.json")
+        os.replace(os.path.join(technique, "sources", "Documents.json"), ancien)
+        premiere, self.src = self.src, os.path.join(self.base, "Photos")
+        self.ecrire("b.txt", "b")
+        self.assertEqual(self.sauver()[1].copies, 1)
+        self.assertTrue(os.path.exists(ancien))     # repère de l'autre source, intact
+        self.src = premiere
+        self.assertTrue(self.sauver()[0].vide)
+        self.assertFalse(os.path.exists(ancien))
+        self.assertEqual(sorted(os.listdir(os.path.join(technique, "sources"))),
+                         ["Documents.json", "Photos.json"])
 
     def test_suppression_massive_signalee(self):
         for i in range(60):
@@ -250,6 +301,7 @@ class TestSauvegarde(unittest.TestCase):
 
         def vieillir():
             os.rename(chemin("Documents"), chemin("Sauvegarde"))
+            os.remove(chemin("_sovDrive", "sources", "Documents.json"))
             with open(chemin("_sovDrive", "destination.json"), "w", encoding="utf-8") as f:
                 json.dump({"source": self.src, "version": "0.3.0"}, f)
         vieillir()

@@ -1,5 +1,11 @@
 # Journal des versions
 
+## 0.5.0 - 2026-12-30
+
+- Plusieurs sources peuvent partager la même destination, chacune dans le dossier à son nom.
+- Les journaux et les sessions de la Corbeille portent le nom de la source.
+- Choisir une nouvelle source ne vide plus la destination. L'emplacement de la copie figure dans l'analyse, celui de la Corbeille dans sa fenêtre.
+
 ## 0.4.0 - 2026-12-30
 
 - Choix d'un dossier du téléphone dans une arborescence dépliable, qui se rouvre sur le dernier dossier choisi, avec ses voisins.

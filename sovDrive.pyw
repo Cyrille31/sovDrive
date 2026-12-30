@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - fenêtre principale (double-cliquer sur ce fichier)
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.4.0
+#  Version : 0.5.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -128,9 +128,9 @@ class Fenetre(tk.Tk):
         ttk.Button(cadre, text="Parcourir…", command=choisir).grid(row=ligne, column=2)
 
     def choisir_source(self, source):
-        """Chaque source a sa destination : on la rappelle, ou on la laisse à choisir."""
+        """Rappelle la destination habituelle de cette source ; sinon, garde l'actuelle."""
         self.source.set(source)
-        self.destination.set(self.paires.get(source, ""))
+        self.destination.set(self.paires.get(source, self.destination.get()))
 
     def telephones(self):
         """Ouvre l'arborescence là où se trouve le dernier dossier choisi."""
@@ -144,7 +144,7 @@ class Fenetre(tk.Tk):
     def choisir_telephone(self, chemin):
         self.dernier_telephone = list(chemin)
         self.choisir_source(telephone.PREFIXE + "\\".join(chemin))
-        self._ecrire_config()
+        self._ecrire_config(False)
 
     # ---------------------------------------------------------------- réglages
 
@@ -155,8 +155,9 @@ class Fenetre(tk.Tk):
         except (OSError, ValueError):
             return {}
 
-    def _ecrire_config(self):
-        if self.destination.get().strip():
+    def _ecrire_config(self, associer=True):
+        """associer : retenir aussi la destination actuelle pour cette source."""
+        if associer and self.destination.get().strip():
             self.paires[self.source.get()] = self.destination.get()
             self.liste_sources["values"] = list(self.paires)
         try:
@@ -440,7 +441,8 @@ class DialogueCorbeille(tk.Toplevel):
         total = moteur.taille_lisible(sum(o for _, o in sessions))
         ttk.Label(cadre, text=f"{len(sessions)} session(s), {total}. "
                               "Sélectionnez celles à supprimer.").pack(anchor="w")
-        self.liste = tk.Listbox(cadre, selectmode="extended", width=52, height=12)
+        ttk.Label(cadre, text=f"Dossier : {sauvegarde.corbeille}").pack(anchor="w")
+        self.liste = tk.Listbox(cadre, selectmode="extended", width=70, height=12)
         for nom, octets in sessions:
             self.liste.insert("end", f"{nom}   ({moteur.taille_lisible(octets)})")
         self.liste.pack(fill="both", expand=True, pady=8)
