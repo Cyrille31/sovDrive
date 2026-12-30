@@ -9,6 +9,7 @@ Outil Windows de sauvegarde incrémentale d'un dossier OneDrive vers un disque e
 - `sovDrive.svg` : logo d'origine ; `sovDrive.png` et `sovDrive.ico` en sont tirés.
 - `test_sovdrive.py` : tests, à lancer avec `python -m unittest` avant chaque commit.
 - `.github/workflows/build.yml` : à chaque envoi, tests sous Windows puis fabrication de `sovDrive.exe` (PyInstaller).
+- `LICENSE` (MIT) et `BAL.md` (BAL 1.0) : textes de licence, identiques à ceux des autres projets CGExcel.
 
 ## Règles à ne pas casser
 

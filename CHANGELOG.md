@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.2.1 - 2026-12-30
+
+- Ajout des textes de licence : `LICENSE` (MIT) et `BAL.md` (BAL 1.0).
+
 ## 0.2.0 - 2026-12-30
 
 - `sovDrive.exe` autonome, sans installation de Python, fabriqué et vérifié automatiquement par GitHub.

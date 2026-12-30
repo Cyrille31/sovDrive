@@ -4,7 +4,7 @@
 
 Sauvegarde incrémentale d'un dossier, OneDrive ou non, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
 
-Version 0.2.0 - CGExcel - Cyrille Gindre - © 2026
+Version 0.2.1 - CGExcel - Cyrille Gindre - © 2026
 
 ## Installation (Windows 10 ou 11)
 
@@ -81,6 +81,6 @@ py -m unittest
 
 ## Licence
 
-MIT + BAL 1.0 — Bonne Action License (voir `LICENSE`).
+MIT + BAL 1.0 — Bonne Action License (voir [LICENSE](LICENSE) et [BAL.md](BAL.md)).
 
 En échange, une seule chose vous est demandée, sur l'honneur : faire une bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser un papier… c'est vous qui voyez.
