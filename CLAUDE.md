@@ -23,7 +23,9 @@ Outil Windows de sauvegarde incrémentale d'un dossier OneDrive vers un disque e
 
 ## À valider sous Windows
 
-Les tests simulent OneDrive. Restent à vérifier en réel : détection des fichiers en ligne, libération par `SetFileAttributesW`, chemins longs, mise en veille, sauvegarde complète avec `sovDrive.exe`, téléphone réel (Galaxy S23, dossier `Chat2Doc`).
+Les tests simulent OneDrive. Restent à vérifier en réel : détection des fichiers en ligne, libération par `SetFileAttributesW`, chemins longs, mise en veille, sauvegarde complète avec `sovDrive.exe`.
+
+Validé en réel (30/12/2026) : lecture et sauvegarde d'un dossier du Galaxy S23.
 
 ## Pistes
 

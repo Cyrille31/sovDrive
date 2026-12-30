@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - fenêtre principale (double-cliquer sur ce fichier)
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.3.1
+#  Version : 0.4.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -54,6 +54,7 @@ class Fenetre(tk.Tk):
         self.paires = dict(config.get("paires", {}))
         if self.source.get() and self.destination.get():
             self.paires.setdefault(self.source.get(), self.destination.get())
+        self.dernier_telephone = list(config.get("telephone", []))
         self.reserve = tk.StringVar(value=str(config.get("reserve", 20)))
 
         cadre = ttk.Frame(self, padding=14)
@@ -132,8 +133,18 @@ class Fenetre(tk.Tk):
         self.destination.set(self.paires.get(source, ""))
 
     def telephones(self):
-        self._lancer(lambda: telephone.explorer([]),
-                     lambda noms: DialogueTelephone(self, noms))
+        """Ouvre l'arborescence là où se trouve le dernier dossier choisi."""
+        if telephone.est_telephone(self.source.get()):
+            self.dernier_telephone = telephone.decouper(self.source.get())
+        dernier = self.dernier_telephone
+        self._lancer(lambda: telephone.arborescence(dernier),
+                     lambda niveaux: DialogueTelephone(self, niveaux, dernier))
+        self.etat["text"] = "Lecture du téléphone…"
+
+    def choisir_telephone(self, chemin):
+        self.dernier_telephone = list(chemin)
+        self.choisir_source(telephone.PREFIXE + "\\".join(chemin))
+        self._ecrire_config()
 
     # ---------------------------------------------------------------- réglages
 
@@ -152,7 +163,7 @@ class Fenetre(tk.Tk):
             os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
             with open(CONFIG, "w", encoding="utf-8") as f:
                 json.dump({"source": self.source.get(), "destination": self.destination.get(),
-                           "paires": self.paires,
+                           "paires": self.paires, "telephone": self.dernier_telephone,
                            "reserve": float(self.reserve.get().replace(",", "."))}, f,
                           ensure_ascii=False, indent=2)
         except (OSError, ValueError):
@@ -296,51 +307,110 @@ class Fenetre(tk.Tk):
 
 
 class DialogueTelephone(tk.Toplevel):
-    """Choix d'un dossier du téléphone, en descendant de dossier en dossier."""
+    """Choix d'un dossier dans l'arborescence du téléphone, lue au fur et à mesure."""
 
-    def __init__(self, parent, noms):
+    CONSIGNE = "Dépliez les dossiers avec la flèche ou un double-clic."
+    ABSENT = ("Aucun téléphone trouvé. Branchez-le, déverrouillez-le et choisissez\n"
+              "« Transfert de fichiers » sur son écran, puis cliquez sur Actualiser.")
+
+    def __init__(self, parent, niveaux, choisi):
         super().__init__(parent)
-        self.parent, self.chemin = parent, []
+        self.parent = parent
         self.title("Dossier du téléphone")
         self.transient(parent)
+        self.geometry("560x480")
+        self.minsize(460, 300)
         cadre = ttk.Frame(self, padding=14)
         cadre.pack(fill="both", expand=True)
         self.titre = ttk.Label(cadre)
         self.titre.pack(anchor="w")
-        self.liste = tk.Listbox(cadre, width=60, height=14, exportselection=False)
-        self.liste.bind("<<ListboxSelect>>", lambda _: self.actualiser())
-        self.liste.bind("<Double-Button-1>", lambda _: self.entrer())
-        self.liste.bind("<Return>", lambda _: self.entrer())
-        self.liste.pack(fill="both", expand=True, pady=8)
-        self.b_ouvrir = ttk.Button(cadre, text="Ouvrir", command=self.entrer)
-        self.b_remonter = ttk.Button(cadre, text="Remonter", command=self.remonter)
-        self.b_choisir = ttk.Button(cadre, text="Choisir ce dossier", command=self.choisir)
-        for b in (self.b_ouvrir, self.b_remonter, self.b_choisir):
-            b.pack(side="left", padx=(0, 8))
-        ttk.Button(cadre, text="Annuler", command=self.destroy).pack(side="left")
-        self.afficher([], noms)
+        barre = ttk.Frame(cadre)
+        barre.pack(side="bottom", anchor="w")
+        self.b_choisir = ttk.Button(barre, command=self.choisir)
+        self.b_choisir.pack(side="left", padx=(0, 8))
+        ttk.Button(barre, text="Actualiser", command=self.recharger).pack(side="left", padx=(0, 8))
+        ttk.Button(barre, text="Annuler", command=self.destroy).pack(side="left")
+        zone = ttk.Frame(cadre)
+        zone.pack(fill="both", expand=True, pady=8)
+        self.arbre = ttk.Treeview(zone, show="tree", selectmode="browse")
+        defile = ttk.Scrollbar(zone, command=self.arbre.yview)
+        self.arbre["yscrollcommand"] = defile.set
+        defile.pack(side="right", fill="y")
+        self.arbre.pack(side="left", fill="both", expand=True)
+        self.arbre.bind("<<TreeviewOpen>>", lambda _: self.deplier(self.arbre.focus()))
+        self.arbre.bind("<<TreeviewSelect>>", lambda _: self.actualiser())
+        self.afficher(niveaux, choisi)
         self.grab_set()
+        self.arbre.focus_set()
 
-    def afficher(self, chemin, noms):
+    def afficher(self, niveaux, choisi):
+        """Affiche les niveaux lus et sélectionne `choisi`, ou son parent le plus proche."""
         if not self.winfo_exists():
             return
-        self.chemin = chemin
-        if chemin:
-            self.titre["text"] = "\\".join(chemin)
-        elif noms:
-            self.titre["text"] = "Choisissez le téléphone."
-        else:
-            self.titre["text"] = ("Aucun téléphone trouvé. Branchez-le, déverrouillez-le et "
-                                  "choisissez\n« Transfert de fichiers » sur son écran, puis réessayez.")
-        self.liste.delete(0, "end")
-        self.liste.insert("end", *noms)
-        self.b_ouvrir["state"] = "normal" if noms else "disabled"
-        self.b_remonter["state"] = "normal" if chemin else "disabled"
+        self.arbre.delete(*self.arbre.get_children())
+        self.noeuds = {(): ""}          # chemin -> ligne de l'arbre
+        self.chemins = {}               # ligne de l'arbre -> chemin
+        self.lus = set()
+        for dossier, noms in niveaux:
+            self._remplir(tuple(dossier), noms)
+            if dossier:
+                self.arbre.item(self.noeuds[tuple(dossier)], open=True)
+        vise = tuple(choisi)
+        while vise not in self.noeuds:
+            vise = vise[:-1]
+        if vise:
+            ligne = self.noeuds[vise]
+            self.arbre.selection_set(ligne)
+            self.arbre.focus(ligne)
+            self.arbre.update_idletasks()
+            self.arbre.see(ligne)
+        self.titre["text"] = self.CONSIGNE if niveaux[0][1] else self.ABSENT
         self.actualiser()
 
+    def _remplir(self, chemin, noms):
+        ligne = self.noeuds[chemin]
+        self.arbre.delete(*self.arbre.get_children(ligne))
+        self.lus.add(chemin)
+        for nom in noms:
+            enfant = self.arbre.insert(ligne, "end", text=nom)
+            self.noeuds[chemin + (nom,)] = enfant
+            self.chemins[enfant] = chemin + (nom,)
+            self.arbre.insert(enfant, "end", text="Lecture…")       # rend la ligne dépliable
+
+    def deplier(self, ligne):
+        chemin = self.chemins.get(ligne)
+        if not chemin or chemin in self.lus:
+            return
+        if self.parent.occupe:          # une lecture à la fois
+            self.after_idle(self._replier, ligne)
+            return
+        self.titre["text"] = "Lecture du téléphone…"
+
+        def lu(noms):
+            if self.winfo_exists():
+                self._remplir(chemin, noms)
+                self.titre["text"] = self.CONSIGNE if noms else (
+                    f"« {chemin[-1]} » ne contient pas de sous-dossier.")
+        self.parent._lancer(lambda: telephone.explorer(list(chemin)), lu,
+                            lambda: self._replier(ligne))
+
+    def _replier(self, ligne):
+        if self.winfo_exists():
+            self.arbre.item(ligne, open=False)
+            if not self.parent.occupe:
+                self.titre["text"] = self.CONSIGNE
+
+    def recharger(self):
+        if not self.parent.occupe:
+            vise = list(self.vise()) or self.parent.dernier_telephone
+            self.titre["text"] = "Lecture du téléphone…"
+            self.parent._lancer(lambda: telephone.arborescence(vise),
+                                lambda niveaux: self.afficher(niveaux, vise),
+                                lambda: self.afficher([([], [])], []))
+
     def vise(self):
-        """Dossier de la ligne sélectionnée, à défaut le dossier affiché."""
-        return self.chemin + [self.liste.get(i) for i in self.liste.curselection()]
+        choix = self.arbre.selection()
+        return self.chemins.get(choix[0], ()) if choix else ()
 
     def actualiser(self):
         vise = self.vise()
@@ -351,24 +421,9 @@ class DialogueTelephone(tk.Toplevel):
         self.b_choisir["text"] = f"Choisir « {nom} »" if possible else "Choisir ce dossier"
         self.b_choisir["state"] = "normal" if possible else "disabled"
 
-    def _aller(self, chemin):
-        if not self.parent.occupe:
-            self.titre["text"] = "Lecture du téléphone…"
-            self.parent._lancer(lambda: telephone.explorer(chemin),
-                                lambda noms: self.afficher(chemin, noms),
-                                lambda: self.winfo_exists() and self.destroy())
-
-    def entrer(self):
-        choix = self.liste.curselection()
-        if choix:
-            self._aller(self.chemin + [self.liste.get(choix[0])])
-
-    def remonter(self):
-        self._aller(self.chemin[:-1])
-
     def choisir(self):
         if not self.parent.occupe:
-            self.parent.choisir_source(telephone.PREFIXE + "\\".join(self.vise()))
+            self.parent.choisir_telephone(self.vise())
             self.destroy()
 
 

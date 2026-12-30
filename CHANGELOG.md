@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.4.0 - 2026-12-30
+
+- Choix d'un dossier du téléphone dans une arborescence dépliable, qui se rouvre sur le dernier dossier choisi, avec ses voisins.
+
 ## 0.3.1 - 2026-12-30
 
 - La copie porte le nom du dossier sauvegardé au lieu de « Sauvegarde ». Les sauvegardes existantes sont renommées, sans recopie.

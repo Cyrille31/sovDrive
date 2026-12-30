@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.3.1 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.4.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
 import ctypes
@@ -443,8 +443,25 @@ class TestTelephone(unittest.TestCase):
         self.assertEqual(tel.date_locale(jours), datetime(2026, 12, 30, 13, 45, 7).timestamp())
 
     def test_choix_du_dossier(self):
-        self.assertEqual(tel.explorer([], self.pilote), ["S23"])
         self.assertEqual(tel.explorer(["S23", "Interne", "Documents"], self.pilote), ["Chat2Doc"])
+
+    def test_arborescence(self):
+        lire = lambda *chemin: tel.arborescence(list(chemin), self.pilote)
+        self.f[self.RACINE + "Cousins/a.txt"] = (b"a", 1e9)
+        telephone, stockage = ([], ["S23"]), (["S23"], ["Interne"])
+        documents = (["S23", "Interne"], ["Documents"])
+        chat = (["S23", "Interne", "Documents"], ["Chat2Doc"])
+        voisins = (["S23", "Interne", "Documents", "Chat2Doc"], ["Cousins", "Famille"])
+        self.assertEqual(lire("S23", "Interne", "Documents", "Chat2Doc", "Famille"),
+                         [telephone, stockage, documents, chat, voisins])
+        # Dossier disparu : on s'arrête au dernier niveau connu
+        self.assertEqual(lire("S23", "Interne", "Absent", "x", "y"),
+                         [telephone, stockage, documents])
+        # Premier choix, ou autre téléphone : le seul branché est ouvert d'office
+        self.assertEqual(lire(), [telephone, stockage, documents])
+        self.assertEqual(lire("S21", "Interne", "DCIM"), [telephone, stockage, documents])
+        self.pilote.branche = False
+        self.assertEqual(lire("S23", "Interne", "Documents"), [([], [])])
 
 
 @unittest.skipUnless(os.name == "nt", "dialogue réel avec Windows")

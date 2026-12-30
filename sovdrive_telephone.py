@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - lecture d'un téléphone branché en USB
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.3.1
+#  Version : 0.4.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -56,6 +56,11 @@ def est_telephone(source):
     return source.startswith(PREFIXE)
 
 
+def decouper(source):
+    """« Téléphone : S23\\Interne\\Documents » -> ["S23", "Interne", "Documents"]"""
+    return [p for p in source[len(PREFIXE):].split("\\") if p]
+
+
 def meme_date(a, b):
     """Le téléphone donne l'heure locale sans fuseau : un écart d'un nombre rond
     d'heures (voyage, heure d'été) ne signifie pas que le fichier a changé."""
@@ -70,7 +75,7 @@ class Telephone:
     """Dossier d'un téléphone : « Téléphone : S23\\Stockage interne\\Documents »."""
 
     def __init__(self, source, pilote=None):
-        self.nom, *self.chemin = [p for p in source[len(PREFIXE):].split("\\") if p]
+        self.nom, *self.chemin = decouper(source)
         self.pilote = pilote or PiloteWPD()
         self._ids = {}          # chemin relatif -> Objet, gardé d'une connexion à l'autre
 
@@ -157,15 +162,43 @@ class Telephone:
         raise FileNotFoundError(f"Introuvable sur le téléphone : {nom}")
 
 
+def _sous_dossiers(telephone, rel=""):
+    return sorted((o.nom for o in telephone.lister(rel) if o.dossier and o.nom), key=str.lower)
+
+
 def explorer(chemin, pilote=None):
-    """Pour le choix d'un dossier : noms des téléphones si `chemin` est vide, sinon
-    noms des sous-dossiers de chemin = [téléphone, stockage, dossier…]."""
-    pilote = pilote or PiloteWPD()
-    if not chemin:
-        with pilote.session():
-            return sorted(nom for _, nom in pilote.appareils())
+    """Noms des sous-dossiers de chemin = [téléphone, stockage, dossier…]."""
     with Telephone(PREFIXE + "\\".join(chemin), pilote).connecter() as t:
-        return sorted((o.nom for o in t.lister("") if o.dossier and o.nom), key=str.lower)
+        return _sous_dossiers(t)
+
+
+def arborescence(chemin, pilote=None):
+    """Niveaux à afficher pour retrouver `chemin` et ses voisins : [(dossier, sous-dossiers)],
+    depuis la liste des téléphones ([]). Un dossier disparu arrête la descente."""
+    pilote = pilote or PiloteWPD()
+    with pilote.session():
+        noms = sorted(nom for _, nom in pilote.appareils())
+    niveaux = [([], noms)]
+    if chemin and chemin[0] in noms:
+        a_lire = chemin[:-1] or chemin
+    elif len(noms) == 1:
+        a_lire = noms                       # un seul téléphone : on l'ouvre d'office
+    else:
+        return niveaux
+    with Telephone(PREFIXE + a_lire[0], pilote).connecter() as t:
+        lu, noms = a_lire[:1], _sous_dossiers(t)
+        niveaux.append((lu, noms))
+        suite = a_lire[1:] or (noms if len(noms) == 1 else [])      # seul stockage : idem
+        for nom in suite:
+            if nom not in noms:
+                break
+            lu = lu + [nom]
+            try:
+                noms = _sous_dossiers(t, os.path.join(*lu[1:]))
+            except OSError:
+                break
+            niveaux.append((lu, noms))
+    return niveaux
 
 
 # ------------------------------------------------------------ interface Windows
