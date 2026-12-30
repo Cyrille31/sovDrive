@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.2.0 - 2026-12-30
+
+- `sovDrive.exe` autonome, sans installation de Python, fabriqué et vérifié automatiquement par GitHub.
+
 ## 0.1.1 - 2026-12-30
 
 - Logo, affiché dans la fenêtre et la barre des tâches.

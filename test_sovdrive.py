@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.1.1 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.2.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
 import os

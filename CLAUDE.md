@@ -8,6 +8,7 @@ Outil Windows de sauvegarde incrémentale d'un dossier OneDrive vers un disque e
 - `sovDrive.pyw` : fenêtre Tkinter. Le travail se fait dans un fil séparé, qui parle à la fenêtre par une file.
 - `sovDrive.svg` : logo d'origine ; `sovDrive.png` et `sovDrive.ico` en sont tirés.
 - `test_sovdrive.py` : tests, à lancer avec `python -m unittest` avant chaque commit.
+- `.github/workflows/build.yml` : à chaque envoi, tests sous Windows puis fabrication de `sovDrive.exe` (PyInstaller).
 
 ## Règles à ne pas casser
 
@@ -20,13 +21,12 @@ Outil Windows de sauvegarde incrémentale d'un dossier OneDrive vers un disque e
 
 ## À valider sous Windows
 
-Les tests simulent OneDrive. Restent à vérifier en réel : détection des fichiers en ligne, libération par `SetFileAttributesW`, chemins longs, mise en veille.
+Les tests simulent OneDrive. Restent à vérifier en réel : détection des fichiers en ligne, libération par `SetFileAttributesW`, chemins longs, mise en veille, sauvegarde complète avec `sovDrive.exe`.
 
 ## Pistes
 
 - Reconnaître les fichiers déplacés ou renommés pour ne pas les retélécharger.
 - Télécharger plusieurs petits fichiers en parallèle.
-- Produire un `.exe` autonome.
 
 ## Conventions CGExcel
 

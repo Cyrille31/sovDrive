@@ -4,9 +4,19 @@
 
 Sauvegarde incrémentale d'un dossier, OneDrive ou non, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
 
-Version 0.1.1 - CGExcel - Cyrille Gindre - © 2026
+Version 0.2.0 - CGExcel - Cyrille Gindre - © 2026
 
 ## Installation (Windows 10 ou 11)
+
+### Avec `sovDrive.exe` (rien à installer)
+
+1. Sur GitHub, connecté à un compte, ouvrir l'onglet [Actions](https://github.com/Cyrille31/sovDrive/actions), puis la dernière exécution réussie de « Fabriquer sovDrive.exe ».
+2. En bas de la page, télécharger `sovDrive-exe` (conservé 90 jours) et extraire le fichier ZIP.
+3. Double-cliquer sur `sovDrive.exe`. Il peut être rangé n'importe où, y compris sur le disque externe.
+
+L'exécutable n'est pas signé : Windows peut afficher un avertissement au premier lancement (« Informations complémentaires », puis « Exécuter quand même »).
+
+### Avec Python
 
 1. Installer Python 3.9 ou plus récent depuis [python.org](https://www.python.org/downloads/).
 2. Placer `sovDrive.pyw`, `sovdrive_moteur.py` et `sovDrive.ico` dans le même dossier.
@@ -22,7 +32,7 @@ Aucune autre bibliothèque n'est nécessaire.
 
 On peut arrêter à tout moment : au lancement suivant, seuls les fichiers manquants sont repris.
 
-OneDrive doit être démarré et connecté. Si Windows affiche une notification signalant que Python télécharge des fichiers, ne pas choisir « Bloquer l'application ».
+OneDrive doit être démarré et connecté. Si Windows affiche une notification signalant que Python ou sovDrive télécharge des fichiers, ne pas choisir « Bloquer l'application ».
 
 ## Contenu de la destination
 

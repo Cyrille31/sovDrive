@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - fenêtre principale (double-cliquer sur ce fichier)
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.1.1
+#  Version : 0.2.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser

@@ -1,0 +1,59 @@
+# =============================================================================
+#  sovDrive - fabrication automatique de sovDrive.exe
+#  CGExcel - Cyrille Gindre - (c) 2026
+#  Version : 0.2.0
+#  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
+#  En échange, une seule chose vous est demandée, sur l'honneur : faire une
+#  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
+#  un papier… c'est vous qui voyez.
+# =============================================================================
+name: Fabriquer sovDrive.exe
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Tests
+        run: python -m unittest -v
+
+      - name: Fabrication
+        run: |
+          python -m pip install pyinstaller==6.22.3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m PyInstaller --onefile --windowed --name sovDrive --icon sovDrive.ico --add-data "sovDrive.ico;." sovDrive.pyw
+
+      # Une erreur au démarrage afficherait une fenêtre avec un autre titre.
+      - name: Vérifier que la fenêtre s'ouvre
+        run: |
+          $attendu = "sovDrive $((Get-Content VERSION).Trim()) - CGExcel"
+          Start-Process dist\sovDrive.exe
+          $titres = @()
+          foreach ($i in 1..30) {
+            Start-Sleep 1
+            $titres = @(Get-Process sovDrive -ErrorAction SilentlyContinue |
+              ForEach-Object MainWindowTitle | Where-Object { $_ })
+            if ($titres -contains $attendu) { break }
+          }
+          Get-Process sovDrive -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if ($titres -notcontains $attendu) { throw "Fenêtre attendue : $attendu ; vue : $titres" }
+          Write-Host "Fenêtre ouverte : $attendu"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sovDrive-exe
+          path: dist/sovDrive.exe
+          if-no-files-found: error
