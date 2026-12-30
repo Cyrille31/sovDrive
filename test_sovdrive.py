@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.2.1 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.2.2 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
 import os
@@ -176,6 +176,29 @@ class TestSauvegarde(unittest.TestCase):
         self.assertEqual(bilan.copies, 2)
         _, bilan = self.sauver()
         self.assertEqual(bilan.copies, 3)
+
+    def test_preparation_annoncee_et_interruptible(self):
+        self.ecrire(os.path.join("d", "a.txt"), "a")
+        messages = []
+
+        class Stop(m.Suivi):
+            def message(s, texte):
+                messages.append(texte)
+                if texte.startswith("Préparation de"):
+                    s.arret.set()
+        suivi = Stop()
+        suivi.arret = m.threading.Event()
+        _, bilan = self.sauver(suivi=suivi, arret=suivi.arret)
+        self.assertIn("Préparation de la sauvegarde…", messages)
+        self.assertTrue(bilan.interrompu)
+        self.assertFalse(os.path.exists(os.path.join(self.dst, "Sauvegarde", "d")))
+        messages.clear()
+        suivi.message = messages.append
+        suivi.arret.clear()
+        _, bilan = self.sauver(suivi=suivi)
+        self.assertEqual(bilan.copies, 1)
+        self.assertLess(messages.index("Préparation : dossier 1 / 1"),
+                        messages.index("Copie 1 / 1"))
 
     def test_destinations_refusees(self):
         self.ecrire("a.txt", "a")

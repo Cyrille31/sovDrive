@@ -1,5 +1,9 @@
 # Journal des versions
 
+## 0.2.2 - 2026-12-30
+
+- La fenêtre n'affiche plus « Prêt. » pendant une opération : la préparation des dossiers est annoncée, et peut être arrêtée.
+
 ## 0.2.1 - 2026-12-30
 
 - Ajout des textes de licence : `LICENSE` (MIT) et `BAL.md` (BAL 1.0).

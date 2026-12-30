@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - moteur de sauvegarde
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.2.1
+#  Version : 0.2.2
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -33,7 +33,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 PHRASE_BAL = (
     "En échange, une seule chose vous est demandée, sur l'honneur : faire une "
     "bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser "
@@ -507,6 +507,7 @@ class Sauvegarde:
             time.sleep(2)
 
     def executer(self, plan):
+        self.suivi.message("Préparation de la sauvegarde…")
         self.verifier()
         self._preparer_destination()
         bilan = Bilan(journal=os.path.join(
@@ -536,7 +537,11 @@ class Sauvegarde:
                         os.rmdir(lp(os.path.join(self.miroir, rel)))
                     except OSError:
                         pass            # dossier non vide : on le garde
-                for rel in plan.dossiers_a_creer:
+                nb = len(plan.dossiers_a_creer)
+                for i, rel in enumerate(plan.dossiers_a_creer, 1):
+                    self._stop()
+                    if i % 50 == 1:
+                        self.suivi.message(f"Préparation : dossier {i} / {nb}")
                     try:
                         os.makedirs(lp(os.path.join(self.miroir, rel)), exist_ok=True)
                     except OSError as e:

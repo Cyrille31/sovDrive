@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - fenêtre principale (double-cliquer sur ce fichier)
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.2.1
+#  Version : 0.2.2
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -146,6 +146,7 @@ class Fenetre(tk.Tk):
         self.occupe = True
         self.arret.clear()
         self.suivi.etat = (0, 0, "")
+        self.etat["text"] = "En cours…"
         for b in self.boutons:
             b["state"] = "disabled"
         self.b_arret["state"] = "normal"
