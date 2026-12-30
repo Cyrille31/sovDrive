@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - lecture d'un téléphone branché en USB
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.6.0
+#  Version : 0.7.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -18,9 +18,11 @@ La connexion est demandée en lecture seule, et ce module ne contient aucune
 fonction d'écriture ni de suppression.
 """
 
+import base64
 import ctypes
 import os
 import re
+import subprocess
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -160,6 +162,44 @@ class Telephone:
             if o.nom == nom:
                 return o
         raise FileNotFoundError(f"Introuvable sur le téléphone : {nom}")
+
+
+def reunir(chemins):
+    """Texte désignant des dossiers voisins : « Téléphone : S23\\Interne\\A | B »."""
+    premier, *autres = chemins
+    return PREFIXE + " | ".join(["\\".join(premier)] + [c[-1] for c in autres])
+
+
+# L'Explorateur désigne les dossiers d'un téléphone par des identifiants : on les
+# retrouve en descendant de nom en nom depuis « Ce PC ».
+SCRIPT_OUVRIR = """
+$dossier = (New-Object -ComObject Shell.Application).NameSpace(17)
+foreach ($nom in $env:SOVDRIVE_CHEMIN -split '\\|') {
+    $element = $null
+    foreach ($x in $dossier.Items()) { if ($x.Name -ceq $nom) { $element = $x; break } }
+    if (-not $element) { exit 2 }
+    $dossier = $element.GetFolder
+}
+$element.InvokeVerb()
+Start-Sleep 3
+"""
+
+
+def ouvrir_explorateur(chemin):
+    """Ouvre [téléphone, stockage, dossier…] dans l'Explorateur de Windows."""
+    if os.name != "nt":
+        raise OSError("L'ouverture d'un téléphone n'est possible que sous Windows.")
+    powershell = os.path.join(os.environ["SystemRoot"], "System32", "WindowsPowerShell",
+                              "v1.0", "powershell.exe")
+    fin = subprocess.run(
+        [powershell, "-NoProfile", "-NonInteractive", "-STA", "-EncodedCommand",
+         base64.b64encode(SCRIPT_OUVRIR.encode("utf-16-le")).decode()],
+        env={**os.environ, "SOVDRIVE_CHEMIN": "|".join(chemin)}, stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+        creationflags=subprocess.CREATE_NO_WINDOW)
+    if fin.returncode:
+        raise OSError("Dossier introuvable sur le téléphone. Est-il branché, déverrouillé et en "
+                      "mode « Transfert de fichiers » ?")
 
 
 def _sous_dossiers(telephone, rel=""):

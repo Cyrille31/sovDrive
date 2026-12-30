@@ -4,7 +4,7 @@
 
 Sauvegarde incrémentale d'un dossier, OneDrive ou non, ou d'un téléphone branché en USB, vers un disque dur externe, même quand les fichiers « en ligne uniquement » occupent plus que l'espace libre du PC.
 
-Version 0.6.0 - CGExcel - Cyrille Gindre - © 2026
+Version 0.7.0 - CGExcel - Cyrille Gindre - © 2026
 
 ## Installation (Windows 10 ou 11)
 
@@ -37,10 +37,16 @@ OneDrive doit être démarré et connecté. Si Windows affiche une notification 
 ### Dossier d'un téléphone
 
 1. Brancher le téléphone en USB, le déverrouiller et choisir « Transfert de fichiers » sur son écran.
-2. Cliquer sur **Téléphone…**, déplier l'arborescence jusqu'au dossier voulu (par exemple `Documents\Chat2Doc`), le sélectionner, puis **Choisir « … »**. La fois suivante, l'arborescence s'ouvre sur ce dossier.
+2. Cliquer sur **Téléphone…**, déplier l'arborescence jusqu'au dossier voulu (par exemple `Documents\Chat2Doc`), le sélectionner, puis **Choisir « … »**. La fois suivante, l'arborescence s'ouvre sur ce dossier. Ctrl + clic ou Maj + clic pour choisir plusieurs dossiers voisins.
 3. Choisir la destination, qui peut être la même que pour OneDrive, puis **Analyser** ou **Sauvegarder**.
 
 Seuls les fichiers nouveaux ou modifiés sont transférés. Rien n'est modifié ni effacé sur le téléphone. sovDrive retient la destination de chaque source : on repasse de l'une à l'autre avec la liste « Dossier à sauvegarder ».
+
+### Plusieurs dossiers à la fois
+
+Des dossiers situés dans un même dossier peuvent être sauvegardés ensemble. Le champ « Dossier à sauvegarder » les sépare par `|`, ce qui permet aussi de les saisir à la main pour des dossiers du PC : `D:\Docs\Factures | Photos | Contrats`. Chacun garde sa propre copie et son propre journal.
+
+Les boutons **Ouvrir** montrent la source ou la destination dans l'Explorateur.
 
 ## Contenu de la destination
 

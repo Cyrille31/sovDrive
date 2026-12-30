@@ -2,7 +2,7 @@
 # =============================================================================
 #  sovDrive - moteur de sauvegarde
 #  CGExcel - Cyrille Gindre - (c) 2026
-#  Version : 0.6.0
+#  Version : 0.7.0
 #  Licence : MIT + BAL 1.0 - Bonne Action License (voir le fichier LICENSE)
 #  En échange, une seule chose vous est demandée, sur l'honneur : faire une
 #  bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser
@@ -37,7 +37,7 @@ from datetime import datetime, timedelta
 
 import sovdrive_telephone as tel
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 PHRASE_BAL = (
     "En échange, une seule chose vous est demandée, sur l'honneur : faire une "
     "bonne action chaque jour. Aider un voisin, sourire à un inconnu, ramasser "
@@ -805,6 +805,119 @@ class Sauvegarde:
             shutil.rmtree(lp(os.path.join(self.corbeille, nom)))
 
 
+# ------------------------------------------------- plusieurs dossiers à la suite
+
+def decouper_sources(texte):
+    """« D:\\Docs\\A | B | C » -> [D:\\Docs\\A, D:\\Docs\\B, D:\\Docs\\C]. Le signe | est interdit
+    dans un nom de fichier : il ne peut pas prêter à confusion."""
+    premier, *autres = [x.strip() for x in texte.split("|") if x.strip()] or [""]
+    if tel.est_telephone(premier):
+        parent = premier.rpartition("\\")[0] + "\\"
+    else:
+        parent = os.path.join(os.path.dirname(premier), "")
+    sources = [premier]
+    for x in autres:
+        complet = x if tel.est_telephone(x) or os.path.dirname(x) else parent + x
+        if os.path.normcase(complet) not in map(os.path.normcase, sources):
+            sources.append(complet)
+    return sources
+
+
+class SuiviLot(Suivi):
+    """Rapporte l'avancement d'une sauvegarde à celui de l'ensemble."""
+
+    def __init__(self, suivi, nom):
+        self.suivi, self.nom, self.fait, self.total = suivi, nom, 0, 0
+
+    def message(self, texte):
+        self.suivi.message(f"{self.nom} - {texte}")
+
+    def progression(self, fait, total, nom):
+        self.suivi.progression(self.fait + fait, self.total, os.path.join(self.nom, nom))
+
+
+class PlanLot:
+    LIGNES_MAX = 15                 # pour que la question tienne à l'écran
+
+    def __init__(self, plans):
+        self.plans = plans
+        self.vide = all(p.vide for p in plans)
+        self.illisibles = [x for p in plans for x in p.illisibles]
+        self.suppression_massive = any(p.suppression_massive for p in plans)
+        self.octets = sum(p.octets for p in plans)
+
+    def resume(self):
+        if len(self.plans) == 1:
+            return self.plans[0].resume()
+        lignes = [f"{len(self.plans)} dossiers, {taille_lisible(self.octets)} à copier, dont "
+                  f"{taille_lisible(sum(p.octets_en_ligne for p in self.plans))} à télécharger "
+                  "depuis OneDrive", ""]
+        # Les dossiers à signaler d'abord, puis ceux qui changent
+        plans = sorted(self.plans, key=lambda p: (not p.suppression_massive, not p.illisibles, p.vide))
+        for p in plans[:self.LIGNES_MAX]:
+            nom = os.path.basename(p.copie)
+            if p.vide and not p.illisibles:
+                lignes.append(f"- {nom} : à jour")
+                continue
+            details = [f"{len(liste)} {mot if len(liste) == 1 else pluriel}" for liste, mot, pluriel in (
+                (p.nouveaux, "nouveau", "nouveaux"), (p.modifies, "modifié", "modifiés"),
+                (p.supprimes, "supprimé", "supprimés"),
+                (p.illisibles, "illisible", "illisibles")) if liste]
+            lignes.append(f"- {nom} : {', '.join(details) or 'dossiers à ajuster'} "
+                          f"({taille_lisible(p.octets)})"
+                          + (" - BEAUCOUP DE SUPPRESSIONS" if p.suppression_massive else ""))
+        if len(plans) > self.LIGNES_MAX:
+            lignes.append(f"- et {len(plans) - self.LIGNES_MAX} autres dossiers")
+        lignes += ["", f"Copies dans : {os.path.dirname(self.plans[0].copie)}"]
+        return "\n".join(lignes)
+
+
+class Lot:
+    """Une ou plusieurs sources sauvegardées à la suite dans la même destination.
+    Chacune garde sa propre copie, son journal et ses sessions de Corbeille."""
+
+    def __init__(self, source, destination, reserve=20 * Go, suivi=None, **options):
+        self.suivi = suivi or Suivi()
+        sources = decouper_sources(source)
+        self.suivis = [self.suivi if len(sources) == 1 else
+                       SuiviLot(self.suivi, re.split(r"[\\/]", x)[-1]) for x in sources]
+        self.sauvegardes = [Sauvegarde(x, destination, reserve, suivi, **options)
+                            for x, suivi in zip(sources, self.suivis)]
+        self.corbeille = self.sauvegardes[0].corbeille
+        self.contenu_corbeille = self.sauvegardes[0].contenu_corbeille
+        self.vider_corbeille = self.sauvegardes[0].vider_corbeille
+
+    def analyser(self):
+        return PlanLot([s.analyser() for s in self.sauvegardes])
+
+    def executer(self, lot):
+        if len(self.sauvegardes) == 1:
+            return self.sauvegardes[0].executer(lot.plans[0])
+        total = Bilan()
+        fait = 0
+        for s, suivi, plan in zip(self.sauvegardes, self.suivis, lot.plans):
+            if plan.vide and not plan.illisibles:
+                continue
+            nom = os.path.basename(plan.copie)
+            suivi.fait, suivi.total = fait, lot.octets
+            try:
+                b = s.executer(plan)
+            except ErreurSauvegarde as e:
+                raise ErreurSauvegarde(f"{nom} : {e}\n\nFichiers déjà copiés dans les dossiers "
+                                       f"précédents : {total.copies}")
+            total.copies += b.copies
+            total.octets += b.octets
+            total.mis_en_corbeille += b.mis_en_corbeille
+            total.non_liberes += b.non_liberes
+            total.erreurs += [(os.path.join(nom, rel), e) for rel, e in b.erreurs]
+            total.journal = os.path.dirname(b.journal)
+            fait += plan.octets
+            if b.interrompu:
+                total.interrompu = True
+                break
+        return total
+
+
 # ---------------------------------------------------------- ligne de commande
 
 class SuiviConsole(Suivi):
@@ -819,7 +932,8 @@ class SuiviConsole(Suivi):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=f"sovDrive {VERSION} - CGExcel")
-    p.add_argument("source", help="dossier, ou « Téléphone : NOM\\Stockage\\Dossier »")
+    p.add_argument("source", help="dossier, ou « Téléphone : NOM\\Stockage\\Dossier » ; "
+                                  "plusieurs dossiers voisins : \"D:\\Docs\\A | B | C\"")
     p.add_argument("destination")
     p.add_argument("--reserve", type=float, default=20,
                    help="Go à toujours laisser libres sur le PC (20 par défaut)")
@@ -830,7 +944,7 @@ def main(argv=None):
                    help="vide la Corbeille des sessions d'au moins JOURS jours (0 = tout)")
     a = p.parse_args(argv)
     try:
-        s = Sauvegarde(a.source, a.destination, int(a.reserve * Go), SuiviConsole())
+        s = Lot(a.source, a.destination, int(a.reserve * Go), SuiviConsole())
         if a.vider_corbeille is not None:
             sessions = s.contenu_corbeille(a.vider_corbeille)
             print(f"{len(sessions)} session(s), {taille_lisible(sum(o for _, o in sessions))}")

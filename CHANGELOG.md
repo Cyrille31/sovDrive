@@ -1,5 +1,10 @@
 # Journal des versions
 
+## 0.7.0 - 2026-12-30
+
+- Plusieurs dossiers voisins du téléphone peuvent être choisis ensemble (Ctrl + clic, Maj + clic) et sauvegardés à la suite.
+- Boutons « Ouvrir » pour voir la source et la destination dans l'Explorateur, téléphone compris.
+
 ## 0.6.0 - 2026-12-30
 
 - La Corbeille est rangée dans `_sovDrive`. Les Corbeilles existantes y sont déplacées automatiquement.

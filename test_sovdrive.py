@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# sovDrive 0.6.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
+# sovDrive 0.7.0 - tests automatiques - CGExcel - Cyrille Gindre - (c) 2026
 """Lancer : python -m unittest   (n'utilise que des dossiers temporaires)"""
 
 import ctypes
@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from collections import namedtuple
@@ -326,6 +327,53 @@ class TestSauvegarde(unittest.TestCase):
         self.assertTrue(plan.vide)
         self.assertEqual(os.listdir(chemin("Documents")), [])
 
+    def test_plusieurs_dossiers_voisins(self):
+        chef = os.path.join(self.base, "Chef")
+        for nom in "ABC":
+            self.src = os.path.join(chef, nom)
+            self.ecrire(os.path.join("d", "x.txt"), nom * 10)
+        source = os.path.join(chef, "A") + " | B | C"
+        etapes, messages = [], []
+        suivi = m.Suivi()
+        suivi.progression = lambda *x: etapes.append(x)
+        suivi.message = messages.append
+        lot = m.Lot(source, self.dst, 0, suivi)
+        plan = lot.analyser()
+        self.assertEqual(plan.octets, 30)
+        self.assertIn("- B : 1 nouveau (", plan.resume())
+        bilan = lot.executer(plan)
+        self.assertEqual((bilan.copies, bilan.octets, bilan.erreurs), (3, 30, []))
+        self.assertEqual([self.lire(n, "d", "x.txt")[0] for n in "ABC"], ["A", "B", "C"])
+        self.assertEqual(etapes[-1][:2], (30, 30))
+        self.assertEqual([e[0] for e in etapes], sorted(e[0] for e in etapes))
+        self.assertIn("B - Copie 1 / 1", messages)
+        self.assertEqual(len(os.listdir(bilan.journal)), 3)
+        # Seul le dossier modifié est repris ; les autres n'ont pas de nouveau journal
+        self.src = os.path.join(chef, "B")
+        self.ecrire(os.path.join("d", "x.txt"), "neuf")
+        lot = m.Lot(source, self.dst, 0)
+        plan = lot.analyser()
+        self.assertIn("- A : à jour", plan.resume())
+        self.assertEqual(lot.executer(plan).copies, 1)
+        self.assertTrue(m.Lot(source, self.dst, 0).analyser().vide)
+        # Une panne sur un dossier est signalée avec son nom
+        lot = m.Lot(source, self.dst, 0)
+        self.ecrire(os.path.join("d", "x.txt"), "encore")
+        plan = lot.analyser()
+        with mock.patch.object(lot.sauvegardes[1], "executer",
+                               side_effect=m.ErreurSauvegarde("panne")):
+            with self.assertRaisesRegex(m.ErreurSauvegarde, "B : panne"):
+                lot.executer(plan)
+
+    def test_decouper_sources(self):
+        t = tel.PREFIXE + "S23\\Interne\\Chat2Doc\\"
+        self.assertEqual(m.decouper_sources(t + "A | B | A"), [t + "A", t + "B"])
+        self.assertEqual(m.decouper_sources(self.src), [self.src])
+        self.assertEqual(m.decouper_sources(""), [""])
+        texte = tel.reunir([("S23", "Interne", "A"), ("S23", "Interne", "B")])
+        self.assertEqual([tel.decouper(s) for s in m.decouper_sources(texte)],
+                         [["S23", "Interne", "A"], ["S23", "Interne", "B"]])
+
     def test_ancienne_corbeille_deplacee(self):
         self.ecrire("a.txt", "v1")
         self.sauver()
@@ -562,6 +610,19 @@ class TestWPD(unittest.TestCase):
             self.assertEqual(p.valeur(v, tel.DATE), 46000.5)
             self.assertIsNone(p.valeur(v, tel.PARENT))
             tel._liberer(v)
+
+    def test_ouvrir_explorateur(self):
+        with self.assertRaises(OSError):
+            tel.ouvrir_explorateur(["Téléphone absent", "Interne"])
+        dossier = tempfile.mkdtemp(prefix="François d'Oncieu ", dir="C:\\")
+        self.addCleanup(shutil.rmtree, dossier, True)
+        shell = "(New-Object -ComObject Shell.Application)"
+        lire = lambda x: subprocess.run(["powershell", "-NoProfile", "-Command", x],
+                                        capture_output=True, text=True).stdout.strip()
+        disque = lire(shell + ".NameSpace('C:\\').Self.Name")
+        tel.ouvrir_explorateur([disque, os.path.basename(dossier)])
+        adresses = lire(shell + ".Windows() | ForEach-Object LocationURL")
+        print("Explorateur :", adresses)
 
     def test_cles_et_flux(self):
         p = tel.PiloteWPD()
