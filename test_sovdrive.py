@@ -13,14 +13,22 @@ import sovdrive_moteur as m
 
 
 class NuageSimule(m.Nuage):
-    """Simule OneDrive : `distants` contient les chemins en ligne uniquement."""
+    """Simule OneDrive : les fichiers en ligne uniquement portent une date repère.
+
+    Le numéro de fichier (st_ino) ne convient pas : sous Windows, os.scandir le
+    laisse à zéro.
+    """
+
+    DATE = 1e9
 
     def __init__(self):
-        self.inodes = set()
         self.liberes = []
 
+    def mettre_en_ligne(self, chemin):
+        os.utime(chemin, (self.DATE, self.DATE))
+
     def en_ligne(self, infos):
-        return infos.st_ino in self.inodes
+        return infos.st_mtime == self.DATE
 
     def liberer(self, chemin):
         self.liberes.append(os.path.basename(chemin))
@@ -105,7 +113,7 @@ class TestSauvegarde(unittest.TestCase):
 
     def test_seuls_les_fichiers_en_ligne_sont_liberes(self):
         nuage = NuageSimule()
-        nuage.inodes.add(os.stat(self.ecrire("distant.txt", "d")).st_ino)
+        nuage.mettre_en_ligne(self.ecrire("distant.txt", "d"))
         self.ecrire("local.txt", "l")
         plan, _ = self.sauver(nuage=nuage)
         self.assertEqual(plan.octets_en_ligne, 1)
@@ -113,7 +121,7 @@ class TestSauvegarde(unittest.TestCase):
 
     def test_place_insuffisante_ne_telecharge_pas(self):
         nuage = NuageSimule()
-        nuage.inodes.add(os.stat(self.ecrire("distant.txt", "d")).st_ino)
+        nuage.mettre_en_ligne(self.ecrire("distant.txt", "d"))
         self.ecrire("local.txt", "l")
         _, bilan = self.sauver(nuage=nuage, reserve=10 ** 18, attente_max=0)
         self.assertEqual(bilan.copies, 1)
